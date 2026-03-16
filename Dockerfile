@@ -7,17 +7,17 @@ ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y \
     python3.11 \
     python3.11-dev \
-    python3.11-venv \
     cmake \
     ninja-build \
     build-essential \
     libpython3.11-dev \
     libomp-dev \
+    curl \
     git \
     && rm -rf /var/lib/apt/lists/*
 
-# Bootstrap pip for Python 3.11 (ubuntu:22.04 ships pip only for 3.10)
-RUN python3.11 -m ensurepip --upgrade && python3.11 -m pip install --upgrade pip
+# Bootstrap pip for Python 3.11 (ubuntu:22.04 intentionally breaks ensurepip for system Python)
+RUN curl -sS https://bootstrap.pypa.io/get-pip.py | python3.11
 
 # Install pybind11 via pip so CMake gets the correct Python 3.11 config
 RUN python3.11 -m pip install --no-cache-dir pybind11
@@ -28,6 +28,9 @@ COPY . .
 
 # Install Python dependencies
 RUN python3.11 -m pip install --no-cache-dir -r requirements.txt
+
+# Remove any stale local build cache before configuring
+RUN rm -rf build
 
 # Build C++ physics engine
 RUN cmake -B build -G Ninja \

@@ -8,6 +8,7 @@ add_library(odin_physics STATIC
     src/sim_state.cpp
 )
 target_include_directories(odin_physics PUBLIC include/)
+set_property(TARGET odin_physics PROPERTY POSITION_INDEPENDENT_CODE ON)
 target_compile_options(odin_physics PRIVATE -O3)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(odin_physics PUBLIC OpenMP::OpenMP_CXX)
