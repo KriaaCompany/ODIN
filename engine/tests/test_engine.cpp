@@ -51,6 +51,18 @@ struct PipelineBenchEntry {
 };
 std::vector<PipelineBenchEntry> g_pipeline_bench;
 
+// Benchmark data captured by test_real_catalog_conjunction
+struct RealCatalogBench {
+    int    n_satellites  = 0;
+    int    n_debris      = 0;
+    int    n_cdms        = 0;
+    int    n_critical    = 0;
+    double elapsed_ms    = 0.0;
+    double catalog_epoch = 0.0;
+    bool   ran           = false;
+};
+RealCatalogBench g_real_catalog_bench;
+
 #define ASSERT_TRUE(cond, msg) \
     if (!(cond)) { throw std::runtime_error(std::string("FAIL: ") + (msg)); }
 
@@ -973,6 +985,115 @@ static std::string test_collision_avoidance_end_to_end() {
     return ss.str();
 }
 
+// 23. Real TLE catalog — conjunction pipeline on real debris field
+static std::string test_real_catalog_conjunction() {
+    const std::string catalog_path =
+#ifdef ODIN_DATA_DIR
+        std::string(ODIN_DATA_DIR) + "/catalog.csv";
+#else
+        "../../data/catalog.csv";
+#endif
+
+    std::ifstream f(catalog_path);
+    if (!f.is_open()) {
+        return "SKIP: catalog.csv not found — run: python3 data/fetch_catalog.py";
+    }
+
+    std::unordered_map<std::string, SatelliteState> satellites;
+    std::unordered_map<std::string, DebrisState>    debris;
+    double epoch = 0.0;
+
+    // Parse CSV: id,type,rx,ry,rz,vx,vy,vz,epoch_unix
+    std::string line;
+    std::getline(f, line); // skip header
+    while (std::getline(f, line)) {
+        if (line.empty()) continue;
+        std::vector<std::string> fields;
+        std::stringstream ss(line);
+        std::string tok;
+        while (std::getline(ss, tok, ',')) fields.push_back(tok);
+        if (fields.size() < 9) continue;
+
+        const std::string& id   = fields[0];
+        const std::string& type = fields[1];
+        State6 s;
+        s.r = { std::stod(fields[2]), std::stod(fields[3]), std::stod(fields[4]) };
+        s.v = { std::stod(fields[5]), std::stod(fields[6]), std::stod(fields[7]) };
+        epoch  = std::stod(fields[8]);
+        s.t    = epoch;
+
+        if (type == "SATELLITE" && (int)satellites.size() < 50) {
+            satellites[id] = make_satellite(id, s);
+        } else if (type == "DEBRIS") {
+            DebrisState d;
+            d.id    = id;
+            d.state = s;
+            d.so    = compute_so_params(state_to_mean_elements(s));
+            debris[id] = d;
+        }
+    }
+
+    if (debris.empty()) {
+        return "SKIP: catalog.csv contains no DEBRIS entries";
+    }
+
+    // If catalog has no satellite entries, use our fictional constellation
+    if (satellites.empty()) {
+        for (int i = 0; i < 5; ++i) {
+            double alt  = 450.0 + i * 25.0;
+            double incl = (28.5 + i * 5.0) * DEG_TO_RAD;
+            State6 s    = make_circular_orbit(alt, incl, i * 0.3, epoch);
+            std::string id = "ODIN-" + std::to_string(i + 1);
+            satellites[id] = make_satellite(id, s);
+        }
+    }
+
+    ConjunctionPipeline pipeline;
+    auto t0 = Clock::now();
+    auto warnings = pipeline.run(satellites, debris, CONJUNCTION_LOOKAHEAD_S);
+    double elapsed_ms = Ms(Clock::now() - t0).count();
+
+    // Count critical CDMs (miss_dist < COLLISION_DIST)
+    int n_critical = (int)std::count_if(warnings.begin(), warnings.end(),
+        [](const ConjunctionWarning& w){ return w.critical; });
+
+    // Store for JSON report
+    g_real_catalog_bench = {
+        (int)satellites.size(),
+        (int)debris.size(),
+        (int)warnings.size(),
+        n_critical,
+        elapsed_ms,
+        epoch,
+        true
+    };
+
+    // Sort by miss distance for display
+    std::sort(warnings.begin(), warnings.end(),
+        [](const ConjunctionWarning& a, const ConjunctionWarning& b){
+            return a.miss_dist < b.miss_dist;
+        });
+
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2)
+        << "sats=" << satellites.size()
+        << ", debris=" << debris.size()
+        << ", pipeline=" << elapsed_ms << " ms"
+        << ", CDMs=" << warnings.size()
+        << ", critical=" << n_critical;
+
+    if (!warnings.empty()) {
+        int top = std::min((int)warnings.size(), 5);
+        out << "\n  Top CDMs by miss distance:";
+        for (int i = 0; i < top; ++i) {
+            out << "\n    " << warnings[i].sat_id << " <-> " << warnings[i].deb_id
+                << "  miss=" << std::setprecision(3) << warnings[i].miss_dist << " km"
+                << (warnings[i].critical ? "  [CRITICAL]" : "");
+        }
+    }
+    return out.str();
+}
+
 // ─── JSON report ─────────────────────────────────────────────────────────────
 
 static void write_json_report(const std::string& path, double total_ms) {
@@ -1057,6 +1178,20 @@ static void write_json_report(const std::string& path, double total_ms) {
     f << "    }\n";
     f << "  },\n";
 
+    // Real catalog benchmark (conditional)
+    if (g_real_catalog_bench.ran) {
+        f << "  \"real_catalog_benchmark\": {\n";
+        f << "    \"catalog_epoch_unix\": " << std::fixed << std::setprecision(1)
+          << g_real_catalog_bench.catalog_epoch << ",\n";
+        f << "    \"n_satellites\": "  << g_real_catalog_bench.n_satellites  << ",\n";
+        f << "    \"n_debris\": "      << g_real_catalog_bench.n_debris      << ",\n";
+        f << "    \"n_cdms\": "        << g_real_catalog_bench.n_cdms        << ",\n";
+        f << "    \"n_critical_cdms\": " << g_real_catalog_bench.n_critical  << ",\n";
+        f << "    \"pipeline_ms\": " << std::setprecision(3)
+          << g_real_catalog_bench.elapsed_ms << "\n";
+        f << "  },\n";
+    }
+
     // Analytics
     f << "  \"analytics\": {\n";
     f << "    \"avg_test_duration_ms\": " << std::setprecision(3) << avg_ms << ",\n";
@@ -1111,6 +1246,9 @@ int main() {
     // Integration tests (22–23)
     run_test("simulation_state_full_integration",  test_simulation_state_full_integration);
     run_test("collision_avoidance_end_to_end",     test_collision_avoidance_end_to_end);
+
+    // Real TLE catalog test (24) — skipped automatically if catalog.csv absent
+    run_test("real_catalog_conjunction",           test_real_catalog_conjunction);
 
     // ── Summary ────────────────────────────────────────────────────────────
     int passed = (int)std::count_if(g_results.begin(), g_results.end(),

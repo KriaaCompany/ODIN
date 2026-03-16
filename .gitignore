@@ -15,6 +15,9 @@ api/libwinpthread-1.dll
 api/odin_engine*.pyd
 api/odin_engine*.so
 
+# Generated data (fetch with python3 data/fetch_catalog.py)
+data/catalog.csv
+
 # Claude internal
 .claude/
 
