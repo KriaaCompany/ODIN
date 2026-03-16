@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+
+@theme {
+  --color-orbit-dark: #000000;
+  --color-orbit-panel: #0a0a0a;
+  --color-orbit-border: #171717;
+  --color-safe: #10b981;    /* Emerald */
+  --color-warning: #f59e0b; /* Amber */
+  --color-critical: #ef4444;/* Red */
+  --color-info: #a3a3a3;    /* Neutral Gray for Info */
+  --color-text-main: #e5e5e5;
+  --color-text-muted: #737373;
+}
+
+:root {
+  font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
+  color-scheme: dark;
+  color: var(--color-text-main);
+  background-color: var(--color-orbit-dark);
+}
+
+body {
+  margin: 0;
+  display: flex;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow: hidden;
+  background-color: var(--color-orbit-dark);
+}
+
+#root {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Custom professional scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-orbit-dark); 
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-orbit-border); 
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted); 
+}
