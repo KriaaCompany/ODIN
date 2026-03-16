@@ -1,0 +1,250 @@
+#include "sim_state.hpp"
+#include "propagator.hpp"
+#include "maneuver.hpp"
+#include "groundstation.hpp"
+#include <algorithm>
+#include <mutex>
+#include <shared_mutex>
+
+namespace odin {
+
+SimulationState::SimulationState() {}
+
+TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch) {
+    std::unique_lock<std::shared_mutex> lock(rw_mutex_);
+
+    // Update sim_time to the batch timestamp if later
+    double current = sim_time_.load();
+    if (batch.timestamp > current) sim_time_.store(batch.timestamp);
+
+    for (const auto& obj : batch.objects) {
+        State6 s;
+        s.r = {obj.rx, obj.ry, obj.rz};
+        s.v = {obj.vx, obj.vy, obj.vz};
+        s.t = batch.timestamp;
+
+        if (obj.type == "SATELLITE") {
+            auto it = satellites_.find(obj.id);
+            if (it != satellites_.end()) {
+                it->second.state = s;
+            } else {
+                SatelliteState sat;
+                sat.id          = obj.id;
+                sat.state       = s;
+                sat.nominal_slot = s;  // initial slot = current position
+                // Precompute SO params
+                MeanElements me = state_to_mean_elements(s);
+                sat.so = compute_so_params(me);
+                satellites_[obj.id] = sat;
+            }
+        } else {  // DEBRIS
+            auto it = debris_.find(obj.id);
+            if (it != debris_.end()) {
+                it->second.state = s;
+            } else {
+                DebrisState deb;
+                deb.id    = obj.id;
+                deb.state = s;
+                MeanElements me = state_to_mean_elements(s);
+                deb.so = compute_so_params(me);
+                debris_[obj.id] = deb;
+            }
+        }
+    }
+
+    return { (int)batch.objects.size(), (int)active_cdms_.size() };
+}
+
+StepResult SimulationState::simulate_step(double dt_seconds) {
+    int maneuvers_this_step = 0;
+    int collisions_this_step = 0;
+
+    std::unique_lock<std::shared_mutex> lock(rw_mutex_);
+
+    double t_start = sim_time_.load();
+    double t_end   = t_start + dt_seconds;
+
+    // Sub-step loop at RK4_DT resolution
+    double sub_dt = RK4_DT;
+    for (double t = t_start; t < t_end; t += sub_dt) {
+        double actual_dt = std::min(sub_dt, t_end - t);
+
+        // Propagate satellites
+        for (auto& [id, sat] : satellites_) {
+            if (sat.eol_flagged && sat.pending_burns.empty()) continue;
+            sat.state = propagate(sat.state, actual_dt);
+        }
+
+        // Propagate debris
+        for (auto& [id, deb] : debris_) {
+            deb.state = propagate(deb.state, actual_dt);
+        }
+
+        // Execute burns in window [t, t + actual_dt]
+        double win_end = t + actual_dt;
+        for (auto& [id, sat] : satellites_) {
+            for (auto& burn : sat.pending_burns) {
+                if (!burn.executed && burn.burn_time >= t && burn.burn_time < win_end) {
+                    // Verify LOS at burn time
+                    if (any_station_los(sat.state.r, burn.burn_time)) {
+                        apply_burn(sat, burn.delta_v);
+                        burn.executed = true;
+                        ++maneuvers_this_step;
+                        ++total_maneuvers_;
+                    }
+                }
+            }
+            // Remove executed burns
+            sat.pending_burns.erase(
+                std::remove_if(sat.pending_burns.begin(), sat.pending_burns.end(),
+                    [](const ScheduledBurn& b){ return b.executed; }),
+                sat.pending_burns.end()
+            );
+        }
+
+        // Collision detection
+        for (const auto& [sat_id, sat] : satellites_) {
+            for (const auto& [deb_id, deb] : debris_) {
+                double dist = (sat.state.r - deb.state.r).norm();
+                if (dist < COLLISION_DIST) {
+                    ++collisions_this_step;
+                    ++total_collisions_;
+                }
+            }
+        }
+    }
+
+    sim_time_.store(t_end);
+
+    // Check station-keeping (update status)
+    for (auto& [id, sat] : satellites_) {
+        // Propagate nominal slot to current time
+        sat.nominal_slot = propagate(sat.nominal_slot, dt_seconds);
+        double drift     = (sat.state.r - sat.nominal_slot.r).norm();
+        sat.in_maneuver  = (drift > SLOT_RADIUS);
+
+        // EOL check
+        if (!sat.eol_flagged && sat.fuel_kg / INIT_FUEL <= EOL_FUEL_FRAC) {
+            sat.eol_flagged = true;
+            ScheduledBurn gy = plan_graveyard(sat);
+            sat.pending_burns.push_back(gy);
+        }
+    }
+
+    // Re-run conjunction scan for next 24h
+    run_conjunction_scan();
+
+    // Auto-schedule evasions for critical conjunctions
+    auto_schedule_evasions();
+
+    return { t_end, collisions_this_step, maneuvers_this_step };
+}
+
+ManeuverResult SimulationState::schedule_maneuver(const ManeuverRequest& req) {
+    std::unique_lock<std::shared_mutex> lock(rw_mutex_);
+
+    auto it = satellites_.find(req.satellite_id);
+    if (it == satellites_.end()) {
+        ManeuverResult r;
+        r.rejection_reason = "Satellite ID not found";
+        return r;
+    }
+    SatelliteState& sat = it->second;
+
+    // Validate all burns in sequence
+    ManeuverResult result;
+    double last_burn_t    = sat.last_burn_t;
+    double fuel_remaining = sat.fuel_kg;
+
+    for (const auto& bc : req.burns) {
+        ScheduledBurn burn { bc.burn_id, bc.burn_time,
+                              {bc.dvx, bc.dvy, bc.dvz}, false };
+
+        // Temp: check against current state + previously scheduled burns
+        SatelliteState temp_sat = sat;
+        temp_sat.last_burn_t = last_burn_t;
+        temp_sat.fuel_kg     = fuel_remaining;
+
+        ValidationResult vr = validate_burn(temp_sat, burn, sim_time_.load());
+        if (!vr.valid) {
+            result.rejection_reason   = vr.reason;
+            result.ground_station_los = vr.los;
+            result.sufficient_fuel    = vr.fuel;
+            result.accepted           = false;
+            return result;
+        }
+        last_burn_t = bc.burn_time;
+        double m_wet = DRY_MASS + fuel_remaining;
+        fuel_remaining -= fuel_consumed(burn.delta_v.norm(), m_wet);
+    }
+
+    // All burns validated: add to satellite's queue
+    for (const auto& bc : req.burns) {
+        sat.pending_burns.push_back({ bc.burn_id, bc.burn_time,
+                                       {bc.dvx, bc.dvy, bc.dvz}, false });
+    }
+
+    result.accepted                      = true;
+    result.ground_station_los            = true;
+    result.sufficient_fuel               = true;
+    result.projected_mass_remaining_kg   = DRY_MASS + fuel_remaining;
+    return result;
+}
+
+SnapshotData SimulationState::get_snapshot() const {
+    std::shared_lock<std::shared_mutex> lock(rw_mutex_);
+
+    SnapshotData snap;
+    snap.timestamp = sim_time_.load();
+
+    for (const auto& [id, sat] : satellites_) {
+        SatSnapshot ss;
+        ss.id      = id;
+        ss.fuel_kg = sat.fuel_kg;
+        eci_to_geo(sat.state.r, sat.state.t, ss.lat, ss.lon, ss.alt_km);
+        if (sat.eol_flagged)      ss.status = "EOL";
+        else if (sat.in_maneuver) ss.status = "MANEUVERING";
+        else                       ss.status = "NOMINAL";
+        snap.satellites.push_back(ss);
+    }
+
+    for (const auto& [id, deb] : debris_) {
+        DebrisSnap ds;
+        ds.id = id;
+        eci_to_geo(deb.state.r, deb.state.t, ds.lat, ds.lon, ds.alt_km);
+        snap.debris.push_back(ds);
+    }
+
+    return snap;
+}
+
+void SimulationState::run_conjunction_scan() {
+    auto warnings    = conjunction_pipeline_.run(satellites_, debris_, CONJUNCTION_LOOKAHEAD_S);
+    active_cdms_     = std::move(warnings);
+}
+
+void SimulationState::auto_schedule_evasions() {
+    for (auto& cdm : active_cdms_) {
+        if (!cdm.critical || cdm.maneuver_scheduled) continue;
+
+        auto it = satellites_.find(cdm.sat_id);
+        if (it == satellites_.end()) continue;
+        SatelliteState& sat = it->second;
+        if (sat.eol_flagged) continue;
+
+        EvasionPlan plan = plan_evasion(sat, cdm);
+        if (plan.feasible) {
+            sat.pending_burns.push_back(plan.evasion);
+            sat.pending_burns.push_back(plan.recovery);
+            cdm.maneuver_scheduled = true;
+        }
+    }
+}
+
+// Stub implementations for private helpers declared in the header
+// (logic is inlined into simulate_step and run_conjunction_scan above)
+void SimulationState::execute_pending_burns(double /*t_start*/, double /*t_end*/) {}
+void SimulationState::check_collisions() {}
+void SimulationState::check_eol_satellites() {}
+
+} // namespace odin

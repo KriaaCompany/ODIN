@@ -1,0 +1,18 @@
+* text=auto
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.py  text eol=lf
+*.ts  text eol=lf
+*.tsx text eol=lf
+*.md  text eol=lf
+*.cmake text eol=lf
+*.txt text eol=lf
+*.csv text eol=lf
+*.json text eol=lf
+Dockerfile text eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.pyd binary
+*.so  binary
+*.a   binary
