@@ -28,13 +28,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Determine image tag
+      - name: Determine image tag and lowercase image name
         id: tag
         run: |
+          IMAGE_LC="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          IMAGE_LC="${IMAGE_LC,,}"
           if [ "${{ github.ref_name }}" = "master" ]; then
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "full_tag=${IMAGE_LC}:latest" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "full_tag=${IMAGE_LC}:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build and push Docker image
@@ -42,7 +44,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.tag }}
+          tags: ${{ steps.tag.outputs.full_tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
