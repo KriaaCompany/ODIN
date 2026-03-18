@@ -27,30 +27,48 @@ def _seed_initial_telemetry(engine) -> None:
     R_E   = 6378.137     # km
     epoch = time.time()
 
-    def circular_orbit(alt_km: float, incl_deg: float, nu_deg: float):
+    def circular_orbit(alt_km: float, incl_deg: float, nu_deg: float, raan_deg: float = 0.0):
+        """ECI state vector for a circular orbit.
+        RAAN rotates the ascending node around the Z axis."""
         a      = R_E + alt_km
         incl   = math.radians(incl_deg)
         nu     = math.radians(nu_deg)
+        raan   = math.radians(raan_deg)
         v_circ = math.sqrt(MU / a)
-        x   =  a       * math.cos(nu)
-        y   =  a       * math.sin(nu) * math.cos(incl)
-        z   =  a       * math.sin(nu) * math.sin(incl)
-        vx  = -v_circ  * math.sin(nu)
-        vy  =  v_circ  * math.cos(nu) * math.cos(incl)
-        vz  =  v_circ  * math.cos(nu) * math.sin(incl)
+
+        # Position/velocity in orbital plane (perifocal frame)
+        xp  =  a       * math.cos(nu)
+        yp  =  a       * math.sin(nu)
+        vxp = -v_circ  * math.sin(nu)
+        vyp =  v_circ  * math.cos(nu)
+
+        # Rotate by inclination (around x-axis) then RAAN (around z-axis)
+        cos_i, sin_i = math.cos(incl), math.sin(incl)
+        cos_r, sin_r = math.cos(raan), math.sin(raan)
+
+        x  =  cos_r * xp - sin_r * yp * cos_i
+        y  =  sin_r * xp + cos_r * yp * cos_i
+        z  =  yp * sin_i
+        vx =  cos_r * vxp - sin_r * vyp * cos_i
+        vy =  sin_r * vxp + cos_r * vyp * cos_i
+        vz =  vyp * sin_i
         return x, y, z, vx, vy, vz
 
     batch = odin_engine.TelemetryBatchCpp()
     batch.timestamp = epoch
     objects = []
 
-    # 5 constellation satellites at 500 km — spread in true anomaly
+    # 5 constellation satellites — spread across different RAANs so they
+    # appear globally distributed on the ground track map
     sat_params = [
-        (500, 28.5,   0), (500, 28.5,  72), (500, 28.5, 144),
-        (500, 28.5, 216), (500, 28.5, 288),
+        (500, 28.5,  0,   0),   # over equator, 0° RAAN
+        (500, 28.5,  0,  72),   # shifted 72° RAAN
+        (500, 28.5,  0, 144),   # shifted 144° RAAN
+        (500, 28.5,  0, 216),   # shifted 216° RAAN
+        (500, 28.5,  0, 288),   # shifted 288° RAAN
     ]
-    for i, (alt, incl, nu) in enumerate(sat_params):
-        x, y, z, vx, vy, vz = circular_orbit(alt, incl, nu)
+    for i, (alt, incl, nu, raan) in enumerate(sat_params):
+        x, y, z, vx, vy, vz = circular_orbit(alt, incl, nu, raan)
         obj = odin_engine.TelemetryObject()
         obj.id   = f"ODIN-{i+1:02d}"
         obj.type = "SATELLITE"

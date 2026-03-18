@@ -1,10 +1,8 @@
 import { useEffect, useState, useMemo } from 'react';
 import DeckGL from '@deck.gl/react';
-import { ScatterplotLayer, SolidPolygonLayer, PathLayer } from '@deck.gl/layers';
-import { PathStyleExtension } from '@deck.gl/extensions';
+import { ScatterplotLayer, SolidPolygonLayer } from '@deck.gl/layers';
 import MapGL from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import SunCalc from 'suncalc';
 import { DataService } from '../api/client';
 import type { SnapshotResponse } from '../api/client';
 
@@ -13,11 +11,59 @@ const INITIAL_VIEW_STATE = {
   latitude: 20,
   zoom: 1.5,
   pitch: 0,
-  bearing: 0
+  bearing: 0,
 };
 
-// Sleek dark matter map style for professional FDO dashboard look
 const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json';
+
+// ---------------------------------------------------------------------------
+// Correct terminator polygon
+// Subsolar point: latitude = solar declination, longitude = solar noon meridian
+// Terminator condition: sin(lat)*sin(D) + cos(lat)*cos(D)*cos(lon - sunLon) = 0
+//   => lat = atan(-cos(lon - sunLon) / tan(D))
+// ---------------------------------------------------------------------------
+function buildNightPolygon(date: Date): [number, number][] {
+  const DEG = Math.PI / 180;
+  const RAD = 180 / Math.PI;
+
+  // Solar declination (approx, degrees)
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0);
+  const doy = Math.floor((date.getTime() - start) / 86_400_000);
+  const decl = -23.45 * Math.cos(DEG * (360 / 365) * (doy + 10));
+
+  // Subsolar longitude: solar noon moves 15°/hour; at UTC 12:00 it is at lon=0
+  const utcH = date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600;
+  const sunLon = (12 - utcH) * 15; // degrees
+
+  const declRad = decl * DEG;
+
+  // Guard against near-zero declination (equinox) where tan(decl) → 0
+  if (Math.abs(decl) < 0.5) {
+    // At equinox the terminator is the two meridians ±90° from the noon meridian
+    const nightLon = ((sunLon + 180) % 360 + 360) % 360 - 180;
+    return [
+      [nightLon - 90, 90], [nightLon + 90, 90],
+      [nightLon + 90, -90], [nightLon - 90, -90],
+    ];
+  }
+
+  // Trace the terminator from lon -180 to +180
+  const pts: [number, number][] = [];
+  for (let lon = -180; lon <= 180; lon += 2) {
+    const lonOffset = (lon - sunLon) * DEG;
+    const latRad = Math.atan(-Math.cos(lonOffset) / Math.tan(declRad));
+    pts.push([lon, latRad * RAD]);
+  }
+
+  // Close via the pole that is in darkness:
+  // If sun is north (decl > 0), the south pole is in darkness → close at -90
+  // If sun is south (decl < 0), the north pole is in darkness → close at +90
+  const poleLat = decl > 0 ? -90 : 90;
+  pts.push([180, poleLat]);
+  pts.push([-180, poleLat]);
+
+  return pts;
+}
 
 export default function GroundTrackMap() {
   const [data, setData] = useState<SnapshotResponse | null>(null);
@@ -30,103 +76,50 @@ export default function GroundTrackMap() {
     };
 
     fetchData();
-    const intervalId = setInterval(fetchData, 1000);
-
-    return () => {
-      mounted = false;
-      clearInterval(intervalId);
-    };
+    const id = setInterval(fetchData, 2000);
+    return () => { mounted = false; clearInterval(id); };
   }, []);
 
   const [hoverInfo, setHoverInfo] = useState<any>(null);
 
   const layers = useMemo(() => {
-    if (!data) return [];
-
-    // Calculate current sun position for Terminator line
-    const now = new Date();
-    const sunPos = SunCalc.getPosition(now, 0, 0);
-    // Subsolar point (where sun is directly overhead)
-    const dec = sunPos.altitude * (180 / Math.PI); 
-    const gha = -sunPos.azimuth * (180 / Math.PI);
-    
-    // Generate night polygon (simplified, anti-solar hemisphere)
-    const nightPolygon = [];
-    for (let i = 0; i <= 360; i += 5) {
-        const lon = gha + 180 + Math.cos(i * Math.PI / 180) * 90;
-        const lat = -dec + Math.sin(i * Math.PI / 180) * 90;
-        nightPolygon.push([
-            ((lon + 180) % 360 + 360) % 360 - 180, // normalize lon
-            Math.max(-90, Math.min(90, lat)) // clamp lat
-        ]);
-    }
-
-    // Mock Trajectory generation for one selected satellite (SAT-Alpha-01)
-    const selectedSat = data.satellites[0];
-    const historicalPath = [];
-    const predictedPath = [];
-    
-    // Generate an orbital ring track
-    for (let i = -45; i <= 0; i++) {
-        let lon = selectedSat.lon + (i * 0.1);
-        if (lon < -180) lon += 360;
-        historicalPath.push([lon, selectedSat.lat + Math.sin(i * 0.1) * 20]);
-    }
-    for (let i = 0; i <= 45; i++) {
-        let lon = selectedSat.lon + (i * 0.1);
-        if (lon > 180) lon -= 360;
-        predictedPath.push([lon, selectedSat.lat + Math.sin(i * 0.1) * 20]);
-    }
+    const nightPolygon = buildNightPolygon(new Date());
 
     return [
-      // Terminator Line (Night Shadow)
+      // Night shadow — correct terminator
       new SolidPolygonLayer({
         id: 'terminator-layer',
         data: [{ contour: nightPolygon }],
         getPolygon: (d: any) => d.contour,
-        getFillColor: [0, 0, 0, 150], // Dark transparent overlay for night side
+        getFillColor: [0, 5, 20, 120],
       }),
-      // Historical Trajectory (Solid Line)
-      new PathLayer({
-        id: 'historical-path',
-        data: [{ path: historicalPath }],
-        getPath: (d: any) => d.path,
-        getColor: [100, 200, 255, 200],
-        getWidth: 3,
-        widthMinPixels: 2
-      }),
-      // Predicted Trajectory (Dashed Line)
-      new PathLayer({
-        id: 'predicted-path',
-        data: [{ path: predictedPath }],
-        getPath: (d: any) => d.path,
-        getColor: [255, 165, 0, 200], // Orange
-        getWidth: 2,
-        getDashArray: [4, 4],
-        extensions: [new PathStyleExtension({dash: true})]
-      }),
-      // 10,000+ debris cloud
+
+      // Debris cloud — [id, lat, lon, alt]
       new ScatterplotLayer({
         id: 'debris-layer',
-        data: data.debris_cloud,
-        getPosition: (d: any) => [d[2], d[1]], 
-        getFillColor: [255, 50, 50, 180], // Red alert
-        getRadius: 20000, 
+        data: data?.debris_cloud ?? [],
+        getPosition: (d: any) => [d[2], d[1]],
+        getFillColor: [255, 60, 60, 200],
+        getRadius: 30000,
         radiusMinPixels: 1.5,
         radiusMaxPixels: 4,
         pickable: false,
       }),
-      // Active Satellites
+
+      // Active satellites
       new ScatterplotLayer({
         id: 'satellite-layer',
-        data: data.satellites,
-        getPosition: (d: any) => [d.lon, d.lat], 
-        getFillColor: [16, 185, 129, 255], // Emerald Green
+        data: data?.satellites ?? [],
+        getPosition: (d: any) => [d.lon, d.lat],
+        getFillColor: (d: any) =>
+          d.status === 'CRITICAL' ? [239, 68, 68, 255] :
+          d.status === 'WARNING'  ? [245, 158, 11, 255] :
+                                    [16, 185, 129, 255],
         getRadius: 80000,
-        radiusMinPixels: 4,
-        radiusMaxPixels: 8,
+        radiusMinPixels: 5,
+        radiusMaxPixels: 10,
         pickable: true,
-        onHover: (info) => setHoverInfo(info.object ? info : null)
+        onHover: (info: any) => setHoverInfo(info.object ? info : null),
       }),
     ];
   }, [data]);
@@ -137,21 +130,17 @@ export default function GroundTrackMap() {
     maxZoom: 10,
   });
 
-  const handleViewStateChange = ({ viewState: rawViewState }: any) => {
-    // Restrict pan behavior to prevent infinite scrolling (NASA/ISRO dashboard style)
-    const longitude = Math.max(-180, Math.min(180, rawViewState.longitude));
-    const latitude = Math.max(-85, Math.min(85, rawViewState.latitude));
-    
+  const handleViewStateChange = ({ viewState: vs }: any) => {
     setViewState({
-      ...rawViewState,
-      longitude,
-      latitude,
+      ...vs,
+      longitude: Math.max(-180, Math.min(180, vs.longitude)),
+      latitude: Math.max(-85, Math.min(85, vs.latitude)),
     } as any);
   };
 
   return (
-    <div 
-      className="absolute inset-0 w-full h-full bg-[var(--color-orbit-dark)] z-0 touch-none" 
+    <div
+      className="absolute inset-0 w-full h-full bg-[var(--color-orbit-dark)] z-0 touch-none"
       onWheel={(e) => e.stopPropagation()}
     >
       <DeckGL
@@ -159,28 +148,28 @@ export default function GroundTrackMap() {
         onViewStateChange={handleViewStateChange}
         controller={{ dragRotate: false, scrollZoom: true, keyboard: false, dragPan: true }}
         layers={layers}
-        getCursor={({isHovering}) => isHovering ? 'pointer' : 'crosshair'}
+        getCursor={({ isHovering }: any) => isHovering ? 'pointer' : 'crosshair'}
       >
         <MapGL {...viewState} mapStyle={MAP_STYLE} reuseMaps renderWorldCopies={false} />
-        
-        {hoverInfo && hoverInfo.object && (
-          <div 
-            className="absolute z-50 bg-[#0d121c]/95 backdrop-blur-md border border-[#1e293b] p-3 rounded shadow-[0_0_15px_rgba(0,0,0,0.8)] pointer-events-none transform -translate-x-1/2 -translate-y-full mt-[-15px] min-w-[200px]"
-            style={{ left: hoverInfo.x, top: hoverInfo.y }}
+
+        {hoverInfo?.object && (
+          <div
+            className="absolute z-50 bg-[#0d121c]/95 backdrop-blur-md border border-[#1e293b] p-3 rounded shadow-[0_0_15px_rgba(0,0,0,0.8)] pointer-events-none -translate-x-1/2 min-w-[200px]"
+            style={{ left: hoverInfo.x, top: hoverInfo.y - 10, transform: 'translate(-50%, -100%)' }}
           >
             <div className="text-[#10b981] font-mono font-bold text-sm mb-2 border-b border-[#1e293b] pb-1.5 flex justify-between items-center">
               <span>{hoverInfo.object.id}</span>
-              <span className="text-[10px] bg-[#10b981]/10 px-1.5 py-0.5 rounded text-[#10b981]">OPRV</span>
+              <span className="text-[10px] bg-[#10b981]/10 px-1.5 py-0.5 text-[#10b981]">OPRV</span>
             </div>
             <div className="text-xs text-[#e2e8f0] grid grid-cols-[60px_1fr] gap-x-2 gap-y-1.5">
               <span className="text-[#64748b]">STATUS</span>
               <span className="font-mono text-[#10b981]">{hoverInfo.object.status}</span>
               <span className="text-[#64748b]">FUEL</span>
-              <span className="font-mono text-[#e2e8f0]">{hoverInfo.object.fuel_kg.toFixed(2)} kg</span>
+              <span className="font-mono">{hoverInfo.object.fuel_kg.toFixed(2)} kg</span>
               <span className="text-[#64748b]">LAT</span>
-              <span className="font-mono text-[#e2e8f0]">{hoverInfo.object.lat.toFixed(4)}°</span>
+              <span className="font-mono">{hoverInfo.object.lat.toFixed(4)}°</span>
               <span className="text-[#64748b]">LON</span>
-              <span className="font-mono text-[#e2e8f0]">{hoverInfo.object.lon.toFixed(4)}°</span>
+              <span className="font-mono">{hoverInfo.object.lon.toFixed(4)}°</span>
             </div>
           </div>
         )}
