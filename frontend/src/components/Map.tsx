@@ -5,8 +5,8 @@ import { PathStyleExtension } from '@deck.gl/extensions';
 import MapGL from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import SunCalc from 'suncalc';
-import { MockDataService } from '../api/mockData';
-import type { SnapshotResponse } from '../api/mockData';
+import { DataService } from '../api/client';
+import type { SnapshotResponse } from '../api/client';
 
 const INITIAL_VIEW_STATE = {
   longitude: 0,
@@ -25,7 +25,7 @@ export default function GroundTrackMap() {
   useEffect(() => {
     let mounted = true;
     const fetchData = async () => {
-      const res = await MockDataService.getSnapshot();
+      const res = await DataService.getSnapshot();
       if (mounted) setData(res);
     };
 

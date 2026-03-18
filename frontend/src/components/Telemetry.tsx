@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { MockDataService } from '../api/mockData';
-import type { TelemetryData } from '../api/mockData';
+import { DataService } from '../api/client';
+import type { TelemetryData } from '../api/client';
 
 export default function Telemetry() {
   const [perfData, setPerfData] = useState<TelemetryData[]>([]);
@@ -9,7 +9,7 @@ export default function Telemetry() {
 
   useEffect(() => {
     let mounted = true;
-    MockDataService.getTelemetry().then(res => {
+    DataService.getTelemetry().then(res => {
         if (mounted) setPerfData(res);
     });
     return () => { mounted = false; };

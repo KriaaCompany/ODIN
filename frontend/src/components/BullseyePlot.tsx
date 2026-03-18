@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Scatter, ScatterChart, Tooltip, ResponsiveContainer } from 'recharts';
-import { MockDataService } from '../api/mockData';
-import type { ConjunctionEvent } from '../api/mockData';
+import { DataService } from '../api/client';
+import type { ConjunctionEvent } from '../api/client';
 
 const CustomTooltip = ({ active, payload }: any) => {
   if (active && payload && payload.length) {
@@ -29,7 +29,7 @@ export default function BullseyePlot() {
   useEffect(() => {
     let mounted = true;
     const fetchConjunctions = async () => {
-      const res = await MockDataService.getConjunctions();
+      const res = await DataService.getConjunctions();
       if (mounted) setData(res);
     };
 

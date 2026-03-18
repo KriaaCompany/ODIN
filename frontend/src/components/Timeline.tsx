@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Clock, Zap } from 'lucide-react';
-import { MockDataService } from '../api/mockData';
-import type { TimelineEvent } from '../api/mockData';
+import { DataService } from '../api/client';
+import type { TimelineEvent } from '../api/client';
 
 export default function Timeline() {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
@@ -12,7 +12,7 @@ export default function Timeline() {
 
   useEffect(() => {
     let mounted = true;
-    MockDataService.getTimelineEvents().then(res => {
+    DataService.getTimelineEvents().then(res => {
         if (mounted) setEvents(res);
     });
     return () => { mounted = false; };
