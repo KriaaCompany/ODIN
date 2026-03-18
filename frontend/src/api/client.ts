@@ -30,7 +30,12 @@ async function fetchSnapshot(): Promise<SnapshotResponse> {
 export const DataService = {
   async getSnapshot(): Promise<SnapshotResponse> {
     try {
-      return await fetchSnapshot();
+      const snap = await fetchSnapshot();
+      // Fall back to mock if backend has no data yet
+      if (snap.satellites.length === 0 && snap.debris_cloud.length === 0) {
+        return MockDataService.getSnapshot();
+      }
+      return snap;
     } catch {
       // Backend unavailable — fall back to animated mock
       return MockDataService.getSnapshot();
