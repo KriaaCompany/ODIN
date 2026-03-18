@@ -17,6 +17,8 @@ api/odin_engine*.so
 
 # Generated data (fetch with python3 data/fetch_catalog.py)
 data/catalog.csv
+# Live feed TLE cache (auto-generated, contains API timestamps)
+data/.tle_cache.json
 
 # Claude internal
 .claude/
@@ -29,3 +31,8 @@ data/catalog.csv
 # OS
 .DS_Store
 Thumbs.db
+
+venv/
+
+.env
+.env.*

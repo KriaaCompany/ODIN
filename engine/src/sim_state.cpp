@@ -205,6 +205,12 @@ SnapshotData SimulationState::get_snapshot() const {
         if (sat.eol_flagged)      ss.status = "EOL";
         else if (sat.in_maneuver) ss.status = "MANEUVERING";
         else                       ss.status = "NOMINAL";
+        ss.rx = sat.state.r.x;
+        ss.ry = sat.state.r.y;
+        ss.rz = sat.state.r.z;
+        ss.vx = sat.state.v.x;
+        ss.vy = sat.state.v.y;
+        ss.vz = sat.state.v.z;
         snap.satellites.push_back(ss);
     }
 
@@ -246,5 +252,41 @@ void SimulationState::auto_schedule_evasions() {
 void SimulationState::execute_pending_burns(double /*t_start*/, double /*t_end*/) {}
 void SimulationState::check_collisions() {}
 void SimulationState::check_eol_satellites() {}
+
+std::vector<CDMEntry> SimulationState::get_active_cdms() const {
+    std::shared_lock<std::shared_mutex> lock(rw_mutex_);
+    double now = sim_time_.load();
+    std::vector<CDMEntry> out;
+    for (const auto& cdm : active_cdms_) {
+        CDMEntry e;
+        e.sat_id      = cdm.sat_id;
+        e.deb_id      = cdm.deb_id;
+        e.tca_unix    = cdm.tca;
+        e.tca_minutes = (cdm.tca - now) / 60.0;
+        e.miss_dist_km= cdm.miss_dist;
+        e.rel_x       = cdm.rel_pos.x;
+        e.rel_y       = cdm.rel_pos.y;
+        e.rel_z       = cdm.rel_pos.z;
+        e.critical    = cdm.critical;
+        out.push_back(e);
+    }
+    return out;
+}
+
+std::vector<BurnEntry> SimulationState::get_scheduled_burns() const {
+    std::shared_lock<std::shared_mutex> lock(rw_mutex_);
+    std::vector<BurnEntry> out;
+    for (const auto& [id, sat] : satellites_) {
+        for (const auto& burn : sat.pending_burns) {
+            BurnEntry e;
+            e.sat_id        = id;
+            e.burn_id       = burn.burn_id;
+            e.burn_time_unix= burn.burn_time;
+            e.executed      = burn.executed;
+            out.push_back(e);
+        }
+    }
+    return out;
+}
 
 } // namespace odin

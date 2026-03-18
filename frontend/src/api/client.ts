@@ -14,8 +14,8 @@ import type {
 
 export type { SnapshotResponse, ConjunctionEvent, TelemetryData, TimelineEvent };
 
-// In dev, Vite proxies /api/* → localhost:8000.
-// In Docker, nginx proxies /api/* → backend:8000.
+// In dev, Vite proxies /api/* → localhost:5000.
+// In Docker, nginx proxies /api/* → backend:5000.
 // No base URL needed either way.
 const API = '';
 
@@ -30,15 +30,9 @@ async function fetchSnapshot(): Promise<SnapshotResponse> {
 export const DataService = {
   async getSnapshot(): Promise<SnapshotResponse> {
     try {
-      const snap = await fetchSnapshot();
-      // Fall back to mock if backend has no data yet
-      if (snap.satellites.length === 0 && snap.debris_cloud.length === 0) {
-        return MockDataService.getSnapshot();
-      }
-      return snap;
+      return await fetchSnapshot();
     } catch {
-      // Backend unavailable — fall back to animated mock
-      return MockDataService.getSnapshot();
+      return { timestamp: new Date().toISOString(), satellites: [], debris_cloud: [] };
     }
   },
 

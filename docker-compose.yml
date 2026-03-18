@@ -5,10 +5,16 @@ services:
       dockerfile: Dockerfile
     container_name: odin-backend
     restart: unless-stopped
-    expose:
-      - "8000"
+    ports:
+      - "5000:5000"
     healthcheck:
-      test: ["CMD", "python3.11", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/visualization/snapshot')"]
+      test:
+        [
+          "CMD",
+          "python3.11",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/visualization/snapshot')",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5

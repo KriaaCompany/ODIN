@@ -186,6 +186,8 @@ struct StepResult {
 struct SatSnapshot {
     std::string id, status;
     double lat, lon, fuel_kg, alt_km;
+    double rx = 0, ry = 0, rz = 0;  // ECI position km
+    double vx = 0, vy = 0, vz = 0;  // ECI velocity km/s
 };
 
 struct DebrisSnap {
@@ -197,6 +199,22 @@ struct SnapshotData {
     double timestamp;
     std::vector<SatSnapshot> satellites;
     std::vector<DebrisSnap>  debris;
+};
+
+struct CDMEntry {
+    std::string sat_id, deb_id;
+    double tca_unix;       // Unix seconds
+    double tca_minutes;    // minutes from now (positive = future)
+    double miss_dist_km;
+    double rel_x, rel_y, rel_z;  // relative position at TCA, km
+    bool   critical;
+};
+
+struct BurnEntry {
+    std::string sat_id;
+    std::string burn_id;
+    double burn_time_unix;   // Unix seconds
+    bool   executed;
 };
 
 } // namespace odin

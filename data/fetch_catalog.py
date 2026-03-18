@@ -44,8 +44,8 @@ _GP = "https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle"
 
 DEBRIS_SOURCES = [
     (_GP.format(group="cosmos-2251-debris"), "COSMOS-2251"),
-    (_GP.format(group="fengyun1c-debris"),   "FENGYUN-1C"),
-    (_GP.format(group="iridium-33-debris"),  "IRIDIUM-33"),
+    (_GP.format(group="fengyun1c-debris"), "FENGYUN-1C"),
+    (_GP.format(group="iridium-33-debris"), "IRIDIUM-33"),
 ]
 
 SATELLITE_SOURCES = [
@@ -69,6 +69,7 @@ OUTPUT = Path(__file__).parent / "catalog.csv"
 
 # ── TLE fetching ─────────────────────────────────────────────────────────────
 
+
 def fetch_tles(url: str, label: str) -> list[tuple[str, str, str]]:
     print(f"  Fetching {label} from {url} ...", end=" ", flush=True)
     try:
@@ -91,21 +92,22 @@ def fetch_tles(url: str, label: str) -> list[tuple[str, str, str]]:
     print(f"OK  ({len(tles)} TLEs)")
     return tles
 
+
 # ── TLE → ECI conversion ─────────────────────────────────────────────────────
+
 
 def tle_to_eci(name: str, line1: str, line2: str) -> dict | None:
     try:
         sat = Satrec.twoline2rv(line1, line2)
         jd, fr = jday(
-            EPOCH.year, EPOCH.month, EPOCH.day,
-            EPOCH.hour, EPOCH.minute, EPOCH.second
+            EPOCH.year, EPOCH.month, EPOCH.day, EPOCH.hour, EPOCH.minute, EPOCH.second
         )
         e, r, v = sat.sgp4(jd, fr)
         if e != 0:
             return None  # decayed or propagation error
 
         # Altitude filter
-        alt = (r[0]**2 + r[1]**2 + r[2]**2) ** 0.5 - R_E
+        alt = (r[0] ** 2 + r[1] ** 2 + r[2] ** 2) ** 0.5 - R_E
         if alt < ALT_MIN_KM or alt > ALT_MAX_KM:
             return None
 
@@ -114,14 +116,20 @@ def tle_to_eci(name: str, line1: str, line2: str) -> dict | None:
         unique_id = f"{name.strip().replace(',', '_')}-{norad}"
 
         return {
-            "id":  unique_id,
-            "rx": r[0], "ry": r[1], "rz": r[2],
-            "vx": v[0], "vy": v[1], "vz": v[2],
+            "id": unique_id,
+            "rx": r[0],
+            "ry": r[1],
+            "rz": r[2],
+            "vx": v[0],
+            "vy": v[1],
+            "vz": v[2],
         }
     except Exception:
         return None
 
+
 # ── Main ─────────────────────────────────────────────────────────────────────
+
 
 def main():
     rows: list[dict] = []
@@ -172,7 +180,7 @@ def main():
     with open(OUTPUT, "w", newline="") as f:
         writer = csv.DictWriter(
             f,
-            fieldnames=["id", "type", "rx", "ry", "rz", "vx", "vy", "vz", "epoch_unix"]
+            fieldnames=["id", "type", "rx", "ry", "rz", "vx", "vy", "vz", "epoch_unix"],
         )
         writer.writeheader()
         for row in rows:
@@ -180,8 +188,9 @@ def main():
             writer.writerow(row)
 
     debris_count = sum(1 for r in rows if r["type"] == "DEBRIS")
-    sat_count    = sum(1 for r in rows if r["type"] == "SATELLITE")
+    sat_count = sum(1 for r in rows if r["type"] == "SATELLITE")
     print(f"Done.  Debris: {debris_count}  Satellites: {sat_count}  Total: {len(rows)}")
+
 
 if __name__ == "__main__":
     main()

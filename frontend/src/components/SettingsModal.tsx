@@ -34,7 +34,7 @@ export default function SettingsModal({ onClose }: SettingsModalProps) {
             </div>
              <div>
               <label className="block text-xs font-bold text-[var(--color-text-muted)] tracking-widest uppercase mb-2">API Endpoint</label>
-              <input type="text" defaultValue="http://localhost:8000/api" className="w-full bg-[#000000] border border-[var(--color-orbit-border)] text-sm text-[var(--color-text-main)] p-2 outline-none focus:border-[var(--color-safe)] font-mono" />
+              <input type="text" defaultValue="http://localhost:5000/api" className="w-full bg-[#000000] border border-[var(--color-orbit-border)] text-sm text-[var(--color-text-main)] p-2 outline-none focus:border-[var(--color-safe)] font-mono" />
             </div>
           </div>
         </div>
