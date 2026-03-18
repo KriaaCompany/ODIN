@@ -11,7 +11,7 @@ backend always sees positions accurate to within a few seconds.
 
 Usage:
     python3 data/live_feed.py --apikey YOUR_N2YO_KEY
-    python3 data/live_feed.py --apikey YOUR_N2YO_KEY --backend http://localhost:5000 --interval 15
+    python3 data/live_feed.py --apikey YOUR_N2YO_KEY --backend http://localhost:8001 --interval 15
 
 Requirements:  pip install requests sgp4
 """
@@ -66,10 +66,9 @@ KOSMOS1408_DEBRIS_NORAD_IDS: list[tuple[int, str]] = [
     (49159, "KOSMOS-1408-DEB"),
 ]
 
-ALL_OBJECTS = (
-    [(nid, name, "SATELLITE") for nid, name in ACTIVE_NORAD_IDS]
-    + [(nid, name, "DEBRIS")   for nid, name in KOSMOS1408_DEBRIS_NORAD_IDS]
-)
+ALL_OBJECTS = [(nid, name, "SATELLITE") for nid, name in ACTIVE_NORAD_IDS] + [
+    (nid, name, "DEBRIS") for nid, name in KOSMOS1408_DEBRIS_NORAD_IDS
+]
 
 # ── Constants ─────────────────────────────────────────────────────────────
 N2YO_BASE = "https://api.n2yo.com/rest/v1/satellite"
@@ -225,7 +224,7 @@ def wait_for_backend(backend: str, timeout_s: int = 60) -> bool:
 
 def post_telemetry(backend: str, objects: list[dict]) -> bool:
     """POST a TelemetryBatch then advance simulation 1 step to trigger CDM scan."""
-    base = backend.rstrip('/')
+    base = backend.rstrip("/")
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     payload = {"timestamp": now_iso, "objects": objects}
 
@@ -246,7 +245,9 @@ def post_telemetry(backend: str, objects: list[dict]) -> bool:
 
     # Step 2: advance sim by 60 s — this triggers run_conjunction_scan()
     try:
-        r = requests.post(f"{base}/api/simulate/step", json={"step_seconds": 60}, timeout=30)
+        r = requests.post(
+            f"{base}/api/simulate/step", json={"step_seconds": 60}, timeout=30
+        )
         r.raise_for_status()
         resp = r.json()
         print(
@@ -262,8 +263,12 @@ def post_telemetry(backend: str, objects: list[dict]) -> bool:
         r.raise_for_status()
         snap = r.json()
         sats = snap.get("satellites", [])
-        cdm_sats = [s for s in sats if s.get("status") in ("WARNING", "CRITICAL", "MANEUVERING")]
-        print(f"  [backend] snapshot  sats={len(sats)}  debris={len(snap.get('debris_cloud', []))}  flagged={len(cdm_sats)}")
+        cdm_sats = [
+            s for s in sats if s.get("status") in ("WARNING", "CRITICAL", "MANEUVERING")
+        ]
+        print(
+            f"  [backend] snapshot  sats={len(sats)}  debris={len(snap.get('debris_cloud', []))}  flagged={len(cdm_sats)}"
+        )
         for s in cdm_sats:
             print(f"    ! {s['id']}  status={s['status']}  fuel={s['fuel_kg']:.1f} kg")
     except Exception as e:
@@ -320,8 +325,8 @@ def inject_close_approach(batch: list[dict]) -> list[dict]:
     v = iss["v"]
 
     # Unit prograde vector
-    v_mag = math.sqrt(v["x"]**2 + v["y"]**2 + v["z"]**2)
-    v_hat = {"x": v["x"]/v_mag, "y": v["y"]/v_mag, "z": v["z"]/v_mag}
+    v_mag = math.sqrt(v["x"] ** 2 + v["y"] ** 2 + v["z"] ** 2)
+    v_hat = {"x": v["x"] / v_mag, "y": v["y"] / v_mag, "z": v["z"] / v_mag}
 
     # Place debris 2 km ahead in the prograde direction (guaranteed close approach)
     offset_km = 2.0
@@ -340,10 +345,14 @@ def inject_close_approach(batch: list[dict]) -> list[dict]:
     return batch + [debris]
 
 
-def run(apikey: str, backend: str, interval: int, once: bool = False, test: bool = False):
+def run(
+    apikey: str, backend: str, interval: int, once: bool = False, test: bool = False
+):
     cache = TLECache(apikey)
 
-    print(f"\nODIN Live Feed  |  backend={backend}  interval={interval}s  objects={len(ALL_OBJECTS)}")
+    print(
+        f"\nODIN Live Feed  |  backend={backend}  interval={interval}s  objects={len(ALL_OBJECTS)}"
+    )
     if test:
         print("  [test] Close-approach injection ENABLED — expect cdm_warnings > 0")
     print("=" * 70)
@@ -377,17 +386,29 @@ def run(apikey: str, backend: str, interval: int, once: bool = False, test: bool
 
 def main():
     parser = argparse.ArgumentParser(description="ODIN live data feeder via N2YO API")
-    parser.add_argument("--apikey",   required=True,                      help="N2YO API key")
-    parser.add_argument("--backend",  default="http://localhost:5000",     help="ODIN backend URL")
-    parser.add_argument("--interval", default=30, type=int,               help="Seconds between cycles (default 30)")
-    parser.add_argument("--once",     action="store_true",                 help="Single cycle then exit")
-    parser.add_argument("--no-wait",  action="store_true",                 help="Don't wait for backend to come up")
-    parser.add_argument("--test",     action="store_true",                 help="Inject synthetic debris 2 km from ISS to force a CDM warning")
+    parser.add_argument("--apikey", required=True, help="N2YO API key")
+    parser.add_argument(
+        "--backend", default="http://localhost:8001", help="ODIN backend URL"
+    )
+    parser.add_argument(
+        "--interval", default=30, type=int, help="Seconds between cycles (default 30)"
+    )
+    parser.add_argument("--once", action="store_true", help="Single cycle then exit")
+    parser.add_argument(
+        "--no-wait", action="store_true", help="Don't wait for backend to come up"
+    )
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help="Inject synthetic debris 2 km from ISS to force a CDM warning",
+    )
     args = parser.parse_args()
 
     if not args.no_wait:
         if not wait_for_backend(args.backend):
-            sys.exit("Backend unreachable — start uvicorn first, or pass --no-wait to skip")
+            sys.exit(
+                "Backend unreachable — start uvicorn first, or pass --no-wait to skip"
+            )
 
     run(args.apikey, args.backend, args.interval, once=args.once, test=args.test)
 
