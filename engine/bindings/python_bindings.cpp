@@ -65,12 +65,13 @@ PYBIND11_MODULE(odin_engine, m) {
         .def_readonly("lon",     &SatSnapshot::lon)
         .def_readonly("fuel_kg", &SatSnapshot::fuel_kg)
         .def_readonly("alt_km",  &SatSnapshot::alt_km)
-        .def_readonly("rx",      &SatSnapshot::rx)
-        .def_readonly("ry",      &SatSnapshot::ry)
-        .def_readonly("rz",      &SatSnapshot::rz)
-        .def_readonly("vx",      &SatSnapshot::vx)
-        .def_readonly("vy",      &SatSnapshot::vy)
-        .def_readonly("vz",      &SatSnapshot::vz);
+        .def_readonly("rx",         &SatSnapshot::rx)
+        .def_readonly("ry",         &SatSnapshot::ry)
+        .def_readonly("rz",         &SatSnapshot::rz)
+        .def_readonly("vx",         &SatSnapshot::vx)
+        .def_readonly("vy",         &SatSnapshot::vy)
+        .def_readonly("vz",         &SatSnapshot::vz)
+        .def_readonly("uptime_pct", &SatSnapshot::uptime_pct);
 
     py::class_<DebrisSnap>(m, "DebrisSnap")
         .def_readonly("id",     &DebrisSnap::id)

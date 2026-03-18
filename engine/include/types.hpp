@@ -125,6 +125,9 @@ struct SatelliteState {
     bool in_maneuver     = false;
     std::vector<ScheduledBurn> pending_burns;
     SOParams so;
+    // Uptime tracking: cumulative seconds in-slot vs total simulated
+    double uptime_in_slot_s = 0.0;
+    double uptime_total_s   = 0.0;
 };
 
 struct DebrisState {
@@ -188,6 +191,7 @@ struct SatSnapshot {
     double lat, lon, fuel_kg, alt_km;
     double rx = 0, ry = 0, rz = 0;  // ECI position km
     double vx = 0, vy = 0, vz = 0;  // ECI velocity km/s
+    double uptime_pct = 100.0;       // % time within 10 km nominal slot
 };
 
 struct DebrisSnap {

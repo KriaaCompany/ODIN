@@ -116,12 +116,15 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
 
     sim_time_.store(t_end);
 
-    // Check station-keeping (update status)
+    // Check station-keeping (update status + accumulate uptime)
     for (auto& [id, sat] : satellites_) {
         // Propagate nominal slot to current time
         sat.nominal_slot = propagate(sat.nominal_slot, dt_seconds);
         double drift     = (sat.state.r - sat.nominal_slot.r).norm();
         sat.in_maneuver  = (drift > SLOT_RADIUS);
+        // Uptime tracking
+        sat.uptime_total_s += dt_seconds;
+        if (!sat.in_maneuver) sat.uptime_in_slot_s += dt_seconds;
 
         // EOL check
         if (!sat.eol_flagged && sat.fuel_kg / INIT_FUEL <= EOL_FUEL_FRAC) {
@@ -197,20 +200,38 @@ SnapshotData SimulationState::get_snapshot() const {
     SnapshotData snap;
     snap.timestamp = sim_time_.load();
 
+    // Build per-satellite CDM severity lookup (CRITICAL < 1km, WARNING < 5km)
+    std::unordered_map<std::string, int> cdm_severity; // 2=critical, 1=warning
+    for (const auto& cdm : active_cdms_) {
+        int sev = cdm.critical ? 2 : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM ? 1 : 0);
+        auto it = cdm_severity.find(cdm.sat_id);
+        if (it == cdm_severity.end() || sev > it->second)
+            cdm_severity[cdm.sat_id] = sev;
+    }
+
     for (const auto& [id, sat] : satellites_) {
         SatSnapshot ss;
         ss.id      = id;
         ss.fuel_kg = sat.fuel_kg;
         eci_to_geo(sat.state.r, sat.state.t, ss.lat, ss.lon, ss.alt_km);
-        if (sat.eol_flagged)      ss.status = "EOL";
-        else if (sat.in_maneuver) ss.status = "MANEUVERING";
-        else                       ss.status = "NOMINAL";
+        int sev = 0;
+        auto sit = cdm_severity.find(id);
+        if (sit != cdm_severity.end()) sev = sit->second;
+        bool low_fuel = (sat.fuel_kg / INIT_FUEL) < 0.20;
+        if (sat.eol_flagged)           ss.status = "EOL";
+        else if (sev == 2)             ss.status = "CRITICAL";
+        else if (sev == 1 || low_fuel) ss.status = "WARNING";
+        else if (sat.in_maneuver)      ss.status = "MANEUVERING";
+        else                           ss.status = "NOMINAL";
         ss.rx = sat.state.r.x;
         ss.ry = sat.state.r.y;
         ss.rz = sat.state.r.z;
         ss.vx = sat.state.v.x;
         ss.vy = sat.state.v.y;
         ss.vz = sat.state.v.z;
+        ss.uptime_pct = (sat.uptime_total_s > 0.0)
+            ? 100.0 * sat.uptime_in_slot_s / sat.uptime_total_s
+            : 100.0;
         snap.satellites.push_back(ss);
     }
 
