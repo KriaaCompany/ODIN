@@ -122,13 +122,19 @@ export default function GroundTrackMap({ snapshot, selectedSatId, onSelectSat }:
       if (cur.length >= 2) historyPaths.push({ path: cur, color: statusColor(sat.status) });
     }
 
-    // Build predicted path data
+    // Build predicted path data — use fixed bright color per status for visibility
+    const trackColor = (status: string): [number,number,number,number] => {
+      if (status === 'CRITICAL')    return [255, 100, 100, 220];
+      if (status === 'WARNING')     return [255, 200,  60, 220];
+      if (status === 'MANEUVERING') return [160, 160, 255, 220];
+      return [100, 220, 180, 200]; // NOMINAL — teal
+    };
     const predictedPaths: { path: [number,number][]; color: [number,number,number,number] }[] = [];
     for (const track of predictedTracks) {
-      const c = statusColor(track.status);
+      const c = trackColor(track.status);
       for (const seg of track.predicted) {
         if (seg.length >= 2) {
-          predictedPaths.push({ path: seg as [number,number][], color: [c[0], c[1], c[2], 120] });
+          predictedPaths.push({ path: seg as [number,number][], color: c });
         }
       }
     }
@@ -156,17 +162,18 @@ export default function GroundTrackMap({ snapshot, selectedSatId, onSelectSat }:
         pickable: false,
       }),
 
-      // Predicted track (dashed)
+      // Predicted track (dashed) — highPrecisionDash needed for deck.gl 9.x
       new PathLayer({
         id: 'predicted-track-layer',
         data: predictedPaths,
         getPath: (d: any) => d.path,
         getColor: (d: any) => d.color,
-        getWidth: 1,
-        widthMinPixels: 1,
-        widthMaxPixels: 2,
-        getDashArray: [6, 4],
-        extensions: [new PathStyleExtension({ dash: true })],
+        getWidth: 2,
+        widthMinPixels: 1.5,
+        widthMaxPixels: 3,
+        getDashArray: [8, 5],
+        dashJustified: true,
+        extensions: [new PathStyleExtension({ dash: true, highPrecisionDash: true })],
         pickable: false,
       }),
 

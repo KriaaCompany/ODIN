@@ -200,10 +200,14 @@ SnapshotData SimulationState::get_snapshot() const {
     SnapshotData snap;
     snap.timestamp = sim_time_.load();
 
-    // Build per-satellite CDM severity lookup (CRITICAL < 1km, WARNING < 5km)
-    std::unordered_map<std::string, int> cdm_severity; // 2=critical, 1=warning
+    // Build per-satellite CDM severity for UI status:
+    //   CRITICAL (2): miss_dist < 1 km — evasion burn scheduled
+    //   WARNING  (1): miss_dist < CDM_REPORT_THRESHOLD_KM (5 km)
+    constexpr double UI_CRITICAL_KM = 1.0;
+    std::unordered_map<std::string, int> cdm_severity;
     for (const auto& cdm : active_cdms_) {
-        int sev = cdm.critical ? 2 : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM ? 1 : 0);
+        int sev = (cdm.miss_dist < UI_CRITICAL_KM) ? 2
+                : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM) ? 1 : 0;
         auto it = cdm_severity.find(cdm.sat_id);
         if (it == cdm_severity.end() || sev > it->second)
             cdm_severity[cdm.sat_id] = sev;
