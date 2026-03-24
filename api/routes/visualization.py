@@ -113,7 +113,6 @@ async def get_snapshot(request: Request):
         SatelliteSnapshot(
             id=s.id, lat=s.lat, lon=s.lon,
             fuel_kg=s.fuel_kg, status=s.status,
-            uptime_pct=round(s.uptime_pct, 2),
         )
         for s in snap.satellites
     ]

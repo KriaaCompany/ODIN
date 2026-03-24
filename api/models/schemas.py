@@ -75,7 +75,6 @@ class SatelliteSnapshot(BaseModel):
     lon: float
     fuel_kg: float
     status: str
-    uptime_pct: float = 100.0  # % time within 10 km nominal slot
 
 
 class SnapshotResponse(BaseModel):

@@ -6,7 +6,7 @@ services:
     container_name: odin-backend
     restart: unless-stopped
     ports:
-      - "8001:8000"
+      - "8000:8000"
     healthcheck:
       test:
         [
