@@ -15,6 +15,11 @@ api/libwinpthread-1.dll
 api/odin_engine*.pyd
 api/odin_engine*.so
 
+# Generated data (fetch with python3 data/fetch_catalog.py)
+data/catalog.csv
+# Live feed TLE cache (auto-generated, contains API timestamps)
+data/.tle_cache.json
+
 # Claude internal
 .claude/
 
@@ -26,3 +31,8 @@ api/odin_engine*.so
 # OS
 .DS_Store
 Thumbs.db
+
+venv/
+
+.env
+.env.*

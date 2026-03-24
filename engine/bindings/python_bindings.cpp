@@ -64,7 +64,14 @@ PYBIND11_MODULE(odin_engine, m) {
         .def_readonly("lat",     &SatSnapshot::lat)
         .def_readonly("lon",     &SatSnapshot::lon)
         .def_readonly("fuel_kg", &SatSnapshot::fuel_kg)
-        .def_readonly("alt_km",  &SatSnapshot::alt_km);
+        .def_readonly("alt_km",  &SatSnapshot::alt_km)
+        .def_readonly("rx",         &SatSnapshot::rx)
+        .def_readonly("ry",         &SatSnapshot::ry)
+        .def_readonly("rz",         &SatSnapshot::rz)
+        .def_readonly("vx",         &SatSnapshot::vx)
+        .def_readonly("vy",         &SatSnapshot::vy)
+        .def_readonly("vz",         &SatSnapshot::vz)
+        .def_readonly("uptime_pct", &SatSnapshot::uptime_pct);
 
     py::class_<DebrisSnap>(m, "DebrisSnap")
         .def_readonly("id",     &DebrisSnap::id)
@@ -77,6 +84,23 @@ PYBIND11_MODULE(odin_engine, m) {
         .def_readonly("satellites", &SnapshotData::satellites)
         .def_readonly("debris",     &SnapshotData::debris);
 
+    py::class_<CDMEntry>(m, "CDMEntry")
+        .def_readonly("sat_id",       &CDMEntry::sat_id)
+        .def_readonly("deb_id",       &CDMEntry::deb_id)
+        .def_readonly("tca_unix",     &CDMEntry::tca_unix)
+        .def_readonly("tca_minutes",  &CDMEntry::tca_minutes)
+        .def_readonly("miss_dist_km", &CDMEntry::miss_dist_km)
+        .def_readonly("rel_x",        &CDMEntry::rel_x)
+        .def_readonly("rel_y",        &CDMEntry::rel_y)
+        .def_readonly("rel_z",        &CDMEntry::rel_z)
+        .def_readonly("critical",     &CDMEntry::critical);
+
+    py::class_<BurnEntry>(m, "BurnEntry")
+        .def_readonly("sat_id",         &BurnEntry::sat_id)
+        .def_readonly("burn_id",        &BurnEntry::burn_id)
+        .def_readonly("burn_time_unix", &BurnEntry::burn_time_unix)
+        .def_readonly("executed",       &BurnEntry::executed);
+
     // ── Main simulation state ─────────────────────────────────────────────────
 
     py::class_<SimulationState>(m, "SimulationState")
@@ -88,5 +112,9 @@ PYBIND11_MODULE(odin_engine, m) {
         .def("schedule_maneuver", &SimulationState::schedule_maneuver,
              py::call_guard<py::gil_scoped_release>())
         .def("get_snapshot",      &SimulationState::get_snapshot,
+             py::call_guard<py::gil_scoped_release>())
+        .def("get_active_cdms",   &SimulationState::get_active_cdms,
+             py::call_guard<py::gil_scoped_release>())
+        .def("get_scheduled_burns", &SimulationState::get_scheduled_burns,
              py::call_guard<py::gil_scoped_release>());
 }

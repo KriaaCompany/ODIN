@@ -24,6 +24,12 @@ public:
     // Called by GET /api/visualization/snapshot
     SnapshotData get_snapshot() const;
 
+    // Called by GET /api/visualization/cdms
+    std::vector<CDMEntry>  get_active_cdms()      const;
+
+    // Called by GET /api/visualization/burns
+    std::vector<BurnEntry> get_scheduled_burns()  const;
+
 private:
     mutable std::shared_mutex rw_mutex_;
 

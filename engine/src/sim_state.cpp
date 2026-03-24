@@ -85,12 +85,20 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
         for (auto& [id, sat] : satellites_) {
             for (auto& burn : sat.pending_burns) {
                 if (!burn.executed && burn.burn_time >= t && burn.burn_time < win_end) {
+                    if (burn.delta_v.norm() < MIN_BURN_DV) {
+                        burn.executed = true; // skip negligible burns
+                        continue;
+                    }
                     // Verify LOS at burn time
                     if (any_station_los(sat.state.r, burn.burn_time)) {
+                        double dv_mag = burn.delta_v.norm();
                         apply_burn(sat, burn.delta_v);
                         burn.executed = true;
                         ++maneuvers_this_step;
                         ++total_maneuvers_;
+                        // §10.3 fuel accounting
+                        sat.total_dv_consumed += dv_mag;
+                        sat.burn_count++;
                     }
                 }
             }
@@ -116,12 +124,15 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
 
     sim_time_.store(t_end);
 
-    // Check station-keeping (update status)
+    // Check station-keeping (update status + accumulate uptime)
     for (auto& [id, sat] : satellites_) {
         // Propagate nominal slot to current time
         sat.nominal_slot = propagate(sat.nominal_slot, dt_seconds);
         double drift     = (sat.state.r - sat.nominal_slot.r).norm();
         sat.in_maneuver  = (drift > SLOT_RADIUS);
+        // Uptime tracking
+        sat.uptime_total_s += dt_seconds;
+        if (!sat.in_maneuver) sat.uptime_in_slot_s += dt_seconds;
 
         // EOL check
         if (!sat.eol_flagged && sat.fuel_kg / INIT_FUEL <= EOL_FUEL_FRAC) {
@@ -197,14 +208,42 @@ SnapshotData SimulationState::get_snapshot() const {
     SnapshotData snap;
     snap.timestamp = sim_time_.load();
 
+    // Build per-satellite CDM severity for UI status:
+    //   CRITICAL (2): miss_dist < 1 km — evasion burn scheduled
+    //   WARNING  (1): miss_dist < CDM_REPORT_THRESHOLD_KM (5 km)
+    constexpr double UI_CRITICAL_KM = 1.0;
+    std::unordered_map<std::string, int> cdm_severity;
+    for (const auto& cdm : active_cdms_) {
+        int sev = (cdm.miss_dist < UI_CRITICAL_KM) ? 2
+                : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM) ? 1 : 0;
+        auto it = cdm_severity.find(cdm.sat_id);
+        if (it == cdm_severity.end() || sev > it->second)
+            cdm_severity[cdm.sat_id] = sev;
+    }
+
     for (const auto& [id, sat] : satellites_) {
         SatSnapshot ss;
         ss.id      = id;
         ss.fuel_kg = sat.fuel_kg;
         eci_to_geo(sat.state.r, sat.state.t, ss.lat, ss.lon, ss.alt_km);
-        if (sat.eol_flagged)      ss.status = "EOL";
-        else if (sat.in_maneuver) ss.status = "MANEUVERING";
-        else                       ss.status = "NOMINAL";
+        int sev = 0;
+        auto sit = cdm_severity.find(id);
+        if (sit != cdm_severity.end()) sev = sit->second;
+        bool low_fuel = (sat.fuel_kg / INIT_FUEL) < 0.20;
+        if (sat.eol_flagged)           ss.status = "EOL";
+        else if (sev == 2)             ss.status = "CRITICAL";
+        else if (sev == 1 || low_fuel) ss.status = "WARNING";
+        else if (sat.in_maneuver)      ss.status = "MANEUVERING";
+        else                           ss.status = "NOMINAL";
+        ss.rx = sat.state.r.x;
+        ss.ry = sat.state.r.y;
+        ss.rz = sat.state.r.z;
+        ss.vx = sat.state.v.x;
+        ss.vy = sat.state.v.y;
+        ss.vz = sat.state.v.z;
+        ss.uptime_pct = (sat.uptime_total_s > 0.0)
+            ? 100.0 * sat.uptime_in_slot_s / sat.uptime_total_s
+            : 100.0;
         snap.satellites.push_back(ss);
     }
 
@@ -224,6 +263,7 @@ void SimulationState::run_conjunction_scan() {
 }
 
 void SimulationState::auto_schedule_evasions() {
+    // §11: Tiered CAM dispatch
     for (auto& cdm : active_cdms_) {
         if (!cdm.critical || cdm.maneuver_scheduled) continue;
 
@@ -232,10 +272,22 @@ void SimulationState::auto_schedule_evasions() {
         SatelliteState& sat = it->second;
         if (sat.eol_flagged) continue;
 
-        EvasionPlan plan = plan_evasion(sat, cdm);
+        // Try Gonzalo STM method first (§6 — fuel-optimal)
+        auto deb_it = debris_.find(cdm.deb_id);
+        EvasionPlan plan;
+        if (deb_it != debris_.end()) {
+            plan = plan_evasion_gonzalo(sat, cdm, deb_it->second);
+        }
+        // Fallback to CW if STM fails (degenerate geometry / no debris state)
+        if (!plan.feasible) {
+            plan = plan_evasion_cw(sat, cdm);
+        }
+
         if (plan.feasible) {
             sat.pending_burns.push_back(plan.evasion);
             sat.pending_burns.push_back(plan.recovery);
+            if (plan.has_recovery2)
+                sat.pending_burns.push_back(plan.recovery2);
             cdm.maneuver_scheduled = true;
         }
     }
@@ -246,5 +298,41 @@ void SimulationState::auto_schedule_evasions() {
 void SimulationState::execute_pending_burns(double /*t_start*/, double /*t_end*/) {}
 void SimulationState::check_collisions() {}
 void SimulationState::check_eol_satellites() {}
+
+std::vector<CDMEntry> SimulationState::get_active_cdms() const {
+    std::shared_lock<std::shared_mutex> lock(rw_mutex_);
+    double now = sim_time_.load();
+    std::vector<CDMEntry> out;
+    for (const auto& cdm : active_cdms_) {
+        CDMEntry e;
+        e.sat_id      = cdm.sat_id;
+        e.deb_id      = cdm.deb_id;
+        e.tca_unix    = cdm.tca;
+        e.tca_minutes = (cdm.tca - now) / 60.0;
+        e.miss_dist_km= cdm.miss_dist;
+        e.rel_x       = cdm.rel_pos.x;
+        e.rel_y       = cdm.rel_pos.y;
+        e.rel_z       = cdm.rel_pos.z;
+        e.critical    = cdm.critical;
+        out.push_back(e);
+    }
+    return out;
+}
+
+std::vector<BurnEntry> SimulationState::get_scheduled_burns() const {
+    std::shared_lock<std::shared_mutex> lock(rw_mutex_);
+    std::vector<BurnEntry> out;
+    for (const auto& [id, sat] : satellites_) {
+        for (const auto& burn : sat.pending_burns) {
+            BurnEntry e;
+            e.sat_id        = id;
+            e.burn_id       = burn.burn_id;
+            e.burn_time_unix= burn.burn_time;
+            e.executed      = burn.executed;
+            out.push_back(e);
+        }
+    }
+    return out;
+}
 
 } // namespace odin

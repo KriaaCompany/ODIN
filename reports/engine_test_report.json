@@ -1,57 +1,57 @@
 {
-  "report_generated": "2026-03-16T13:39:54Z",
-  "total_tests": 22,
-  "passed": 22,
+  "report_generated": "2026-03-24T09:53:08Z",
+  "total_tests": 23,
+  "passed": 23,
   "failed": 0,
-  "total_duration_ms": 64.981,
+  "total_duration_ms": 107.850,
   "pass_rate_pct": 100.00,
   "tests": [
     {
       "name": "vec3_operations",
       "passed": true,
-      "duration_ms": 0.007,
+      "duration_ms": 0.009,
       "detail": "Vec3 add/sub/scale/dot/cross/norm/normalize all pass"
     },
     {
       "name": "j2_accel_direction",
       "passed": true,
-      "duration_ms": 0.018,
+      "duration_ms": 0.022,
       "detail": "j2_mag=0.0000 km/s^2, ratio=0.1396%"
     },
     {
       "name": "rk4_energy_conservation",
       "passed": true,
-      "duration_ms": 0.029,
+      "duration_ms": 0.028,
       "detail": "period=5676.978s, energy_drift_ppm=0.000"
     },
     {
       "name": "rk4_orbital_period",
       "passed": true,
-      "duration_ms": 0.028,
+      "duration_ms": 0.029,
       "detail": "period=5676.978s, altitude_drift=0.001 km, 3D_pos_err=103.333 km (J2 RAAN shift expected)"
     },
     {
       "name": "j2_nodal_regression",
       "passed": true,
-      "duration_ms": 0.374,
+      "duration_ms": 0.373,
       "detail": "dOmega_actual=-4.4063 deg/day, predicted=-4.3884 deg/day"
     },
     {
       "name": "eci_to_geo_roundtrip",
       "passed": true,
-      "duration_ms": 0.006,
+      "duration_ms": 0.005,
       "detail": "lat=0.000 lon=69.777 alt=500.000 km"
     },
     {
       "name": "tsiolkovsky_fuel",
       "passed": true,
-      "duration_ms": 0.002,
+      "duration_ms": 0.004,
       "detail": "dm=0.18692 kg for dv=1 m/s"
     },
     {
       "name": "apply_burn_velocity_change",
       "passed": true,
-      "duration_ms": 0.003,
+      "duration_ms": 0.005,
       "detail": "v_before=7.612608 v_after=7.622608 delta=0.010000 km/s"
     },
     {
@@ -63,13 +63,13 @@
     {
       "name": "mean_elements_roundtrip",
       "passed": true,
-      "duration_ms": 0.005,
+      "duration_ms": 0.003,
       "detail": "a=6978.1370 km, e=0.0000, i=28.5000 deg"
     },
     {
       "name": "so_params_computation",
       "passed": true,
-      "duration_ms": 0.007,
+      "duration_ms": 0.005,
       "detail": "k_rate=0.000000 rad/s, ef=0.000835, ep=0.001237"
     },
     {
@@ -87,7 +87,7 @@
     {
       "name": "tca_find_converging_objects",
       "passed": true,
-      "duration_ms": 0.748,
+      "duration_ms": 0.778,
       "detail": "tca_offset=0.00s, miss_dist=0.00 km"
     },
     {
@@ -111,50 +111,64 @@
     {
       "name": "evasion_plan_feasibility",
       "passed": true,
-      "duration_ms": 0.002,
+      "duration_ms": 0.009,
       "detail": "evasion_burn_t=10.00s from now, recovery_burn_t=5676.98s later"
     },
     {
       "name": "validate_burn_rejects_latency",
       "passed": true,
       "duration_ms": 0.003,
-      "detail": "validate_burn correctly rejected: \"Burn scheduled before signal latency (t + SIGNAL_LATENCY_S)\""
+      "detail": "validate_burn correctly rejected: \"Burn scheduled before signal latency\""
     },
     {
       "name": "conjunction_pipeline_performance",
       "passed": true,
-      "duration_ms": 8.143,
-      "detail": "\n  N=   100:     0.04 ms  (0.0000 ms/pair)  warnings=0\n  N=   500:     0.13 ms  (0.0000 ms/pair)  warnings=0\n  N=  1000:     0.24 ms  (0.0000 ms/pair)  warnings=0\n  N=  5000:     1.27 ms  (0.0000 ms/pair)  warnings=0\n  N= 10000:     2.55 ms  (0.0000 ms/pair)  warnings=0\n  Scaling ratio (10000/100): 62.1x — O(N log N) confirmed\n"
+      "duration_ms": 7.990,
+      "detail": "\n  N=   100:     0.04 ms  (0.0000 ms/pair)  warnings=0\n  N=   500:     0.12 ms  (0.0000 ms/pair)  warnings=0\n  N=  1000:     0.29 ms  (0.0000 ms/pair)  warnings=0\n  N=  5000:     1.20 ms  (0.0000 ms/pair)  warnings=0\n  N= 10000:     2.45 ms  (0.0000 ms/pair)  warnings=0\n  Scaling ratio (10000/100): 57.3x — O(N log N) confirmed\n"
     },
     {
       "name": "simulation_state_full_integration",
       "passed": true,
-      "duration_ms": 1.093,
+      "duration_ms": 1.017,
       "detail": "ingest=0.0ms, step(3600s)=1.0ms, sats=5, debris=50"
     },
     {
       "name": "collision_avoidance_end_to_end",
       "passed": true,
-      "duration_ms": 54.503,
+      "duration_ms": 55.303,
       "detail": "init_sep=6.878 km; CDMs_after_step1=0; maneuvers_executed=0; collisions=0; status=CDM_DETECTED"
+    },
+    {
+      "name": "real_catalog_conjunction",
+      "passed": true,
+      "duration_ms": 42.258,
+      "detail": "sats=50, debris=662, pipeline=0.80 ms, CDMs=0, critical=0"
     }
   ],
   "benchmarks": {
     "conjunction_pipeline": {
-      "n_debris_100_ms": 0.041,
-      "n_debris_500_ms": 0.128,
-      "n_debris_1000_ms": 0.240,
-      "n_debris_5000_ms": 1.274,
-      "n_debris_10000_ms": 2.553,
-      "scaling_ratio_10kx100": 62.12,
+      "n_debris_100_ms": 0.043,
+      "n_debris_500_ms": 0.119,
+      "n_debris_1000_ms": 0.288,
+      "n_debris_5000_ms": 1.199,
+      "n_debris_10000_ms": 2.450,
+      "scaling_ratio_10kx100": 57.25,
       "complexity_assessment": "O(N log N) confirmed"
     }
   },
+  "real_catalog_benchmark": {
+    "catalog_epoch_unix": 1773619200.0,
+    "n_satellites": 50,
+    "n_debris": 662,
+    "n_cdms": 0,
+    "n_critical_cdms": 0,
+    "pipeline_ms": 0.796
+  },
   "analytics": {
-    "avg_test_duration_ms": 2.954,
+    "avg_test_duration_ms": 4.689,
     "slowest_test": "collision_avoidance_end_to_end",
     "fastest_test": "groundstation_los_antipode",
     "physics_tests_passed": 13,
-    "integration_tests_passed": 9
+    "integration_tests_passed": 10
   }
 }

@@ -1,0 +1,16 @@
+build/
+.git/
+.claude/
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+*.pyo
+api/odin_engine*.pyd
+api/odin_engine*.so
+api/libgcc_s_seh-1.dll
+api/libstdc++-6.dll
+api/libwinpthread-1.dll
+reports/
+frontend/node_modules/
+frontend/dist/
