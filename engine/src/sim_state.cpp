@@ -85,12 +85,20 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
         for (auto& [id, sat] : satellites_) {
             for (auto& burn : sat.pending_burns) {
                 if (!burn.executed && burn.burn_time >= t && burn.burn_time < win_end) {
+                    if (burn.delta_v.norm() < MIN_BURN_DV) {
+                        burn.executed = true; // skip negligible burns
+                        continue;
+                    }
                     // Verify LOS at burn time
                     if (any_station_los(sat.state.r, burn.burn_time)) {
+                        double dv_mag = burn.delta_v.norm();
                         apply_burn(sat, burn.delta_v);
                         burn.executed = true;
                         ++maneuvers_this_step;
                         ++total_maneuvers_;
+                        // §10.3 fuel accounting
+                        sat.total_dv_consumed += dv_mag;
+                        sat.burn_count++;
                     }
                 }
             }
@@ -255,6 +263,7 @@ void SimulationState::run_conjunction_scan() {
 }
 
 void SimulationState::auto_schedule_evasions() {
+    // §11: Tiered CAM dispatch
     for (auto& cdm : active_cdms_) {
         if (!cdm.critical || cdm.maneuver_scheduled) continue;
 
@@ -263,10 +272,22 @@ void SimulationState::auto_schedule_evasions() {
         SatelliteState& sat = it->second;
         if (sat.eol_flagged) continue;
 
-        EvasionPlan plan = plan_evasion(sat, cdm);
+        // Try Gonzalo STM method first (§6 — fuel-optimal)
+        auto deb_it = debris_.find(cdm.deb_id);
+        EvasionPlan plan;
+        if (deb_it != debris_.end()) {
+            plan = plan_evasion_gonzalo(sat, cdm, deb_it->second);
+        }
+        // Fallback to CW if STM fails (degenerate geometry / no debris state)
+        if (!plan.feasible) {
+            plan = plan_evasion_cw(sat, cdm);
+        }
+
         if (plan.feasible) {
             sat.pending_burns.push_back(plan.evasion);
             sat.pending_burns.push_back(plan.recovery);
+            if (plan.has_recovery2)
+                sat.pending_burns.push_back(plan.recovery2);
             cdm.maneuver_scheduled = true;
         }
     }

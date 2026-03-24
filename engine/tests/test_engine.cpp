@@ -729,7 +729,8 @@ static std::string test_evasion_plan_feasibility() {
     cdm.critical  = true;
     cdm.rel_pos   = {0.05, 0.0, 0.0};
 
-    EvasionPlan plan = plan_evasion(sat, cdm);
+    // Use CW fallback (no debris state available in test)
+    EvasionPlan plan = plan_evasion_cw(sat, cdm);
 
     ASSERT_TRUE(plan.feasible, "Evasion plan should be feasible: " + plan.reason);
 

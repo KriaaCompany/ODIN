@@ -52,10 +52,14 @@ constexpr double CONJUNCTION_LOOKAHEAD_S  = 86400.0; // s   24-hour conjunction 
 // ── Maneuver planning ─────────────────────────────────────────────────────
 constexpr double SIGNAL_LATENCY_S      = 10.0;  // s   ground-to-sat command latency
 constexpr double MIN_BURN_LEAD_S       = 30.0;  // s   minimum lead time before TCA for a burn
-constexpr double EVASION_STANDOFF_KM   = 5.0;   // km  target miss distance after evasion burn
+constexpr double MISS_TARGET_KM        = 0.150; // km  target miss distance (150m, 50m margin over 100m)
+constexpr double EVASION_STANDOFF_KM   = 5.0;   // km  target miss distance for CW fallback
 constexpr double MAX_EVASION_FUEL_FRAC = 0.9;   // —   max fraction of remaining fuel for single evasion
 constexpr double GRAVEYARD_RAISE_KM    = 25.0;  // km  apogee raise for graveyard orbit maneuver
 constexpr double J2_PRECESSION_FACTOR  = 1.25;  // —   (5/4) coefficient in J2 apsidal precession eq.
+constexpr double STM_EPSILON           = 1e-6;  // km/s  finite-difference step for STM (1 mm/s)
+constexpr double MIN_BURN_DV           = 1e-5;  // km/s  skip burns below 1 cm/s
+constexpr int    MAX_BURN_EPOCHS       = 3;     // try k=1..3 orbital periods before TCA
 
 // ── KNN search ────────────────────────────────────────────────────────────
 constexpr double KNN_INIT_RADIUS_KM = 100.0; // km  starting radius for doubling KNN search
@@ -126,8 +130,11 @@ struct SatelliteState {
     std::vector<ScheduledBurn> pending_burns;
     SOParams so;
     // Uptime tracking: cumulative seconds in-slot vs total simulated
-    double uptime_in_slot_s = 0.0;
-    double uptime_total_s   = 0.0;
+    double uptime_in_slot_s   = 0.0;
+    double uptime_total_s     = 0.0;
+    // Fuel accounting (§10)
+    double total_dv_consumed  = 0.0;  // km/s cumulative
+    int    burn_count         = 0;
 };
 
 struct DebrisState {
