@@ -13,9 +13,12 @@ SimulationState::SimulationState() {}
 TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch) {
     std::unique_lock<std::shared_mutex> lock(rw_mutex_);
 
-    // Update sim_time to the batch timestamp if later
+    // Advance sim_time to batch timestamp if it is ahead
     double current = sim_time_.load();
     if (batch.timestamp > current) sim_time_.store(batch.timestamp);
+
+    // Epoch at which all states must be stored — the simulation clock
+    double target_t = std::max(batch.timestamp, current);
 
     for (const auto& obj : batch.objects) {
         State6 s;
@@ -23,16 +26,30 @@ TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch
         s.v = {obj.vx, obj.vy, obj.vz};
         s.t = batch.timestamp;
 
+        // ── Temporal reconciliation ──────────────────────────────────────
+        // If the batch epoch is behind sim_time, propagate state forward
+        // so all stored objects share the same epoch as the simulation
+        // clock. Without this, conjunction detection evaluates states at
+        // inconsistent times, producing non-physical results (negative
+        // TCA, missed conjunctions, phantom warnings).
+        double dt = target_t - s.t;
+        if (dt > INTEGRATION_EPS) {
+            s = propagate(s, dt);
+            // s.t is now target_t after propagation
+        }
+
         if (obj.type == "SATELLITE") {
             auto it = satellites_.find(obj.id);
             if (it != satellites_.end()) {
                 it->second.state = s;
+                // Recompute SO params on state update
+                MeanElements me = state_to_mean_elements(s);
+                it->second.so = compute_so_params(me);
             } else {
                 SatelliteState sat;
                 sat.id          = obj.id;
                 sat.state       = s;
                 sat.nominal_slot = s;  // initial slot = current position
-                // Precompute SO params
                 MeanElements me = state_to_mean_elements(s);
                 sat.so = compute_so_params(me);
                 satellites_[obj.id] = sat;
@@ -41,6 +58,8 @@ TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch
             auto it = debris_.find(obj.id);
             if (it != debris_.end()) {
                 it->second.state = s;
+                MeanElements me = state_to_mean_elements(s);
+                it->second.so = compute_so_params(me);
             } else {
                 DebrisState deb;
                 deb.id    = obj.id;
@@ -212,8 +231,10 @@ SnapshotData SimulationState::get_snapshot() const {
     //   CRITICAL (2): miss_dist < 1 km — evasion burn scheduled
     //   WARNING  (1): miss_dist < CDM_REPORT_THRESHOLD_KM (5 km)
     constexpr double UI_CRITICAL_KM = 1.0;
+    double now = sim_time_.load();
     std::unordered_map<std::string, int> cdm_severity;
     for (const auto& cdm : active_cdms_) {
+        if (cdm.tca < now - 300.0) continue;  // skip stale (TCA > 5 min ago)
         int sev = (cdm.miss_dist < UI_CRITICAL_KM) ? 2
                 : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM) ? 1 : 0;
         auto it = cdm_severity.find(cdm.sat_id);
@@ -304,11 +325,13 @@ std::vector<CDMEntry> SimulationState::get_active_cdms() const {
     double now = sim_time_.load();
     std::vector<CDMEntry> out;
     for (const auto& cdm : active_cdms_) {
+        double minutes = (cdm.tca - now) / 60.0;
+        if (minutes < -5.0) continue;  // skip stale CDMs (TCA > 5 min ago)
         CDMEntry e;
         e.sat_id      = cdm.sat_id;
         e.deb_id      = cdm.deb_id;
         e.tca_unix    = cdm.tca;
-        e.tca_minutes = (cdm.tca - now) / 60.0;
+        e.tca_minutes = minutes;
         e.miss_dist_km= cdm.miss_dist;
         e.rel_x       = cdm.rel_pos.x;
         e.rel_y       = cdm.rel_pos.y;

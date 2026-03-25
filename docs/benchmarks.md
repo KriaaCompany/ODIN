@@ -175,7 +175,7 @@ GET /api/visualization/cdms
     {
       "sat_id": "SAT-ALPHA-01",
       "deb_id": "DEB-THREAT-001",
-      "tca_minutes": -215.0,
+      "tca_minutes": 142.5,
       "miss_dist_km": 2.0724,
       "rel_x": -1.8532,
       "rel_y": 0.7241,
@@ -188,8 +188,9 @@ GET /api/visualization/cdms
 
 **Time: 1.51 ms**
 
-The conjunction pipeline found a predicted close approach of **2.07 km** between `SAT-ALPHA-01` and `DEB-THREAT-001`. At this miss distance:
+The conjunction pipeline found a predicted close approach of **2.07 km** in **142.5 minutes** between `SAT-ALPHA-01` and `DEB-THREAT-001`. At this miss distance:
 - `critical = false` (miss > 100 m collision threshold)
+- `tca_minutes = 142.5` — positive means TCA is in the future (stale CDMs with past TCAs are filtered out)
 - Satellite status set to **WARNING** (miss < 5 km CDM report threshold)
 - No auto-evasion triggered (the Gonzalo STM planner only fires when miss < 150 m)
 
@@ -301,7 +302,58 @@ If accepted, the response would be **(202 Accepted)**:
 
 ---
 
-## 4. Status Lifecycle
+## 4. Validated CAM Test (Collision Avoidance Maneuver)
+
+Automated test: `python tests/test_cam_e2e.py`
+
+### Scenario
+
+Crossing orbits designed to produce a critical conjunction (miss < 100 m):
+- **Satellite** (`SAT-CAM-01`): 500 km circular, equatorial (i = 0)
+- **Debris** (`DEB-THREAT-X`): 500.05 km (+50 m altitude), 0.01 deg inclination, 2 km ahead
+- Initial separation: 2.064 km
+- The lower satellite orbit is faster, catching up over ~7 orbits (~7 hours)
+- At the catch-up point, the radial gap is 50 m and crossing angle produces **84.4 m miss** (critical)
+
+### Result
+
+| Step | Event | Time |
+|---|---|---:|
+| Ingest telemetry (1 sat + 1 debris) | `ACK`, processed=2 | 3.5 ms |
+| Simulate 300 s | Conjunction scan detects CDM | 31.8 ms |
+| CDM reported | miss=0.0844 km, TCA in 419 min, **critical=true** | 1.1 ms |
+| Burns auto-scheduled | `EVASION_STM` + `RECOVERY_1` | (within scan) |
+| Simulate +35 min | **Evasion burn executed** | 28 ms |
+| Simulate +335 min | **Recovery burn executed** | 47 ms |
+| Simulate through TCA (+395–425 min) | **0 collisions** | 42 ms |
+| Final snapshot | fuel=49.9502 kg (**0.0498 kg consumed, 0.10%**) | 1.2 ms |
+
+### Assertions (all pass)
+
+```
+[OK] Conjunction detected (miss=84.4m, critical)
+[OK] Evasion + recovery burns auto-scheduled (Gonzalo STM)
+[OK] Burns executed (2 total)
+[OK] Zero collisions through TCA window
+[OK] Fuel consumed: 0.0498 kg (0.10% of 50 kg budget)
+VERDICT: PASS
+```
+
+### Fuel accounting
+
+| Metric | Value |
+|---|---|
+| Fuel before | 50.0000 kg |
+| Fuel after | 49.9502 kg |
+| Fuel consumed (evasion + recovery) | 0.0498 kg |
+| % of total budget | 0.10% |
+| Estimated dV applied | ~0.03 m/s |
+
+The Gonzalo STM method consumed only 0.10% of the fuel budget to resolve a critical 84.4 m conjunction — demonstrating fuel-optimal evasion.
+
+---
+
+## 5. Status Lifecycle
 
 The satellite `status` field in the snapshot response reflects the current risk level:
 
@@ -327,7 +379,7 @@ If the STM is degenerate (nearly co-linear geometry), the system falls back to a
 
 ---
 
-## 5. Conjunction Pipeline Scaling
+## 6. Conjunction Pipeline Scaling
 
 The 3-stage funnel reduces the O(N²) all-pairs problem to O(N log N):
 
