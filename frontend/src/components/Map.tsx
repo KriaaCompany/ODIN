@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, useEffect } from 'react';
 import { Map, useControl } from 'react-map-gl/maplibre';
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { ScatterplotLayer, SolidPolygonLayer, PathLayer } from '@deck.gl/layers';
+import { HeatmapLayer } from '@deck.gl/aggregation-layers';
 import { PathStyleExtension } from '@deck.gl/extensions';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { SnapshotResponse } from '../api/client';
@@ -177,7 +178,26 @@ export default function GroundTrackMap({ snapshot, selectedSatId, onSelectSat }:
         pickable: false,
       }),
 
-      // Debris
+      // Debris density heatmap (visible at low zoom for situational awareness)
+      new HeatmapLayer({
+        id: 'debris-heatmap-layer',
+        data: snapshot?.debris_cloud ?? [],
+        getPosition: (d: any) => [d[2], d[1]],
+        getWeight: 1,
+        radiusPixels: 30,
+        intensity: 1.5,
+        threshold: 0.05,
+        colorRange: [
+          [0, 0, 0, 0],
+          [255, 140, 0, 80],
+          [255, 80, 0, 140],
+          [255, 40, 40, 200],
+          [255, 0, 0, 255],
+        ],
+        pickable: false,
+      }),
+
+      // Debris scatter (individual dots at higher zoom)
       new ScatterplotLayer({
         id: 'debris-layer',
         data: snapshot?.debris_cloud ?? [],
