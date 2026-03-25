@@ -212,8 +212,10 @@ SnapshotData SimulationState::get_snapshot() const {
     //   CRITICAL (2): miss_dist < 1 km — evasion burn scheduled
     //   WARNING  (1): miss_dist < CDM_REPORT_THRESHOLD_KM (5 km)
     constexpr double UI_CRITICAL_KM = 1.0;
+    double now = sim_time_.load();
     std::unordered_map<std::string, int> cdm_severity;
     for (const auto& cdm : active_cdms_) {
+        if (cdm.tca < now - 300.0) continue;  // skip stale (TCA > 5 min ago)
         int sev = (cdm.miss_dist < UI_CRITICAL_KM) ? 2
                 : (cdm.miss_dist < CDM_REPORT_THRESHOLD_KM) ? 1 : 0;
         auto it = cdm_severity.find(cdm.sat_id);
@@ -304,11 +306,13 @@ std::vector<CDMEntry> SimulationState::get_active_cdms() const {
     double now = sim_time_.load();
     std::vector<CDMEntry> out;
     for (const auto& cdm : active_cdms_) {
+        double minutes = (cdm.tca - now) / 60.0;
+        if (minutes < -5.0) continue;  // skip stale CDMs (TCA > 5 min ago)
         CDMEntry e;
         e.sat_id      = cdm.sat_id;
         e.deb_id      = cdm.deb_id;
         e.tca_unix    = cdm.tca;
-        e.tca_minutes = (cdm.tca - now) / 60.0;
+        e.tca_minutes = minutes;
         e.miss_dist_km= cdm.miss_dist;
         e.rel_x       = cdm.rel_pos.x;
         e.rel_y       = cdm.rel_pos.y;

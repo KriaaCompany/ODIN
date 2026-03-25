@@ -175,7 +175,7 @@ GET /api/visualization/cdms
     {
       "sat_id": "SAT-ALPHA-01",
       "deb_id": "DEB-THREAT-001",
-      "tca_minutes": -215.0,
+      "tca_minutes": 142.5,
       "miss_dist_km": 2.0724,
       "rel_x": -1.8532,
       "rel_y": 0.7241,
@@ -188,8 +188,9 @@ GET /api/visualization/cdms
 
 **Time: 1.51 ms**
 
-The conjunction pipeline found a predicted close approach of **2.07 km** between `SAT-ALPHA-01` and `DEB-THREAT-001`. At this miss distance:
+The conjunction pipeline found a predicted close approach of **2.07 km** in **142.5 minutes** between `SAT-ALPHA-01` and `DEB-THREAT-001`. At this miss distance:
 - `critical = false` (miss > 100 m collision threshold)
+- `tca_minutes = 142.5` — positive means TCA is in the future (stale CDMs with past TCAs are filtered out)
 - Satellite status set to **WARNING** (miss < 5 km CDM report threshold)
 - No auto-evasion triggered (the Gonzalo STM planner only fires when miss < 150 m)
 
