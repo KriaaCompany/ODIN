@@ -112,7 +112,7 @@ export default function Telemetry({ snapshot, selectedSatId }: Props) {
                 <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#525252' }} tickLine={false} axisLine={false} />
                 <YAxis tick={{ fontSize: 10, fill: '#525252' }} tickLine={false} axisLine={false} />
                 <CartesianGrid strokeDasharray="3 3" stroke="#262626" vertical={false} />
-                <Area type="monotone" dataKey="collisions" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#colorCollisions)" name="Avoided" />
+                <Area type="monotone" dataKey="avoidances" stroke="#10b981" strokeWidth={2} fillOpacity={1} fill="url(#colorCollisions)" name="Avoided" />
                 <Area type="monotone" dataKey="fuel" stroke="#f97316" strokeWidth={2} fillOpacity={1} fill="url(#colorFuel)" name="Fuel (kg)" />
               </AreaChart>
             </ResponsiveContainer>
@@ -127,7 +127,7 @@ export default function Telemetry({ snapshot, selectedSatId }: Props) {
               Avoided
             </span>
             <span className="font-mono text-xs text-neutral-200">
-              {hovered ? hovered.collisions?.toFixed(1) ?? '—' : (perfData.at(-1)?.collisions?.toFixed(1) ?? '—')}
+              {hovered ? hovered.avoidances?.toFixed(1) ?? '—' : (perfData.at(-1)?.avoidances?.toFixed(1) ?? '—')}
             </span>
           </div>
           <div className="bg-black border border-neutral-800/50 rounded px-3 py-1.5 flex items-center justify-between">

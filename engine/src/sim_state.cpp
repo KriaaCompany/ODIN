@@ -2,9 +2,14 @@
 #include "propagator.hpp"
 #include "maneuver.hpp"
 #include "groundstation.hpp"
+#include "kdtree.hpp"
 #include <algorithm>
 #include <mutex>
 #include <shared_mutex>
+
+#ifdef ODIN_USE_OPENMP
+#include <omp.h>
+#endif
 
 namespace odin {
 
@@ -88,15 +93,31 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
     for (double t = t_start; t < t_end; t += sub_dt) {
         double actual_dt = std::min(sub_dt, t_end - t);
 
-        // Propagate satellites
-        for (auto& [id, sat] : satellites_) {
-            if (sat.eol_flagged && sat.pending_burns.empty()) continue;
-            sat.state = propagate(sat.state, actual_dt);
+        // Propagate satellites (OpenMP parallel if available)
+        {
+            std::vector<SatelliteState*> sat_ptrs;
+            sat_ptrs.reserve(satellites_.size());
+            for (auto& [id, sat] : satellites_) {
+                if (!(sat.eol_flagged && sat.pending_burns.empty()))
+                    sat_ptrs.push_back(&sat);
+            }
+#ifdef ODIN_USE_OPENMP
+            #pragma omp parallel for schedule(dynamic)
+#endif
+            for (int i = 0; i < (int)sat_ptrs.size(); ++i)
+                sat_ptrs[i]->state = propagate(sat_ptrs[i]->state, actual_dt);
         }
 
-        // Propagate debris
-        for (auto& [id, deb] : debris_) {
-            deb.state = propagate(deb.state, actual_dt);
+        // Propagate debris (OpenMP parallel if available)
+        {
+            std::vector<DebrisState*> deb_ptrs;
+            deb_ptrs.reserve(debris_.size());
+            for (auto& [id, deb] : debris_) deb_ptrs.push_back(&deb);
+#ifdef ODIN_USE_OPENMP
+            #pragma omp parallel for schedule(dynamic)
+#endif
+            for (int i = 0; i < (int)deb_ptrs.size(); ++i)
+                deb_ptrs[i]->state = propagate(deb_ptrs[i]->state, actual_dt);
         }
 
         // Execute burns in window [t, t + actual_dt]
@@ -129,14 +150,18 @@ StepResult SimulationState::simulate_step(double dt_seconds) {
             );
         }
 
-        // Collision detection
-        for (const auto& [sat_id, sat] : satellites_) {
-            for (const auto& [deb_id, deb] : debris_) {
-                double dist = (sat.state.r - deb.state.r).norm();
-                if (dist < COLLISION_DIST) {
-                    ++collisions_this_step;
-                    ++total_collisions_;
-                }
+        // Collision detection — k-d tree spatial query, O(S × log D)
+        if (!debris_.empty() && !satellites_.empty()) {
+            std::vector<Vec3> deb_pos;
+            deb_pos.reserve(debris_.size());
+            for (const auto& [id, deb] : debris_) deb_pos.push_back(deb.state.r);
+            KDTree coll_tree;
+            coll_tree.build(deb_pos);
+            for (const auto& [sat_id, sat] : satellites_) {
+                auto hits = coll_tree.radius_search(sat.state.r, COLLISION_DIST);
+                int n = (int)hits.size();
+                collisions_this_step += n;
+                total_collisions_    += n;
             }
         }
     }
