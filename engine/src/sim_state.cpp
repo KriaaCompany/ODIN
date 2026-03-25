@@ -13,9 +13,12 @@ SimulationState::SimulationState() {}
 TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch) {
     std::unique_lock<std::shared_mutex> lock(rw_mutex_);
 
-    // Update sim_time to the batch timestamp if later
+    // Advance sim_time to batch timestamp if it is ahead
     double current = sim_time_.load();
     if (batch.timestamp > current) sim_time_.store(batch.timestamp);
+
+    // Epoch at which all states must be stored — the simulation clock
+    double target_t = std::max(batch.timestamp, current);
 
     for (const auto& obj : batch.objects) {
         State6 s;
@@ -23,16 +26,30 @@ TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch
         s.v = {obj.vx, obj.vy, obj.vz};
         s.t = batch.timestamp;
 
+        // ── Temporal reconciliation ──────────────────────────────────────
+        // If the batch epoch is behind sim_time, propagate state forward
+        // so all stored objects share the same epoch as the simulation
+        // clock. Without this, conjunction detection evaluates states at
+        // inconsistent times, producing non-physical results (negative
+        // TCA, missed conjunctions, phantom warnings).
+        double dt = target_t - s.t;
+        if (dt > INTEGRATION_EPS) {
+            s = propagate(s, dt);
+            // s.t is now target_t after propagation
+        }
+
         if (obj.type == "SATELLITE") {
             auto it = satellites_.find(obj.id);
             if (it != satellites_.end()) {
                 it->second.state = s;
+                // Recompute SO params on state update
+                MeanElements me = state_to_mean_elements(s);
+                it->second.so = compute_so_params(me);
             } else {
                 SatelliteState sat;
                 sat.id          = obj.id;
                 sat.state       = s;
                 sat.nominal_slot = s;  // initial slot = current position
-                // Precompute SO params
                 MeanElements me = state_to_mean_elements(s);
                 sat.so = compute_so_params(me);
                 satellites_[obj.id] = sat;
@@ -41,6 +58,8 @@ TelemetryResult SimulationState::ingest_telemetry(const TelemetryBatchCpp& batch
             auto it = debris_.find(obj.id);
             if (it != debris_.end()) {
                 it->second.state = s;
+                MeanElements me = state_to_mean_elements(s);
+                it->second.so = compute_so_params(me);
             } else {
                 DebrisState deb;
                 deb.id    = obj.id;
