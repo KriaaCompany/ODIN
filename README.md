@@ -144,41 +144,16 @@ Returns compressed snapshot for the frontend renderer. Debris cloud uses flat `[
 
 ## Benchmarks
 
-### Engine Test Suite
+**23/23 engine tests pass** in 76 ms. Highlights:
 
-**23/23 tests pass** — 68 ms total
+| Endpoint | 100 sats + 10k debris | Median |
+|---|---|---:|
+| `GET /snapshot` | 10,100 objects | 17.7 ms |
+| `POST /telemetry` | ingest 10,100 objects | 66 ms |
+| `POST /simulate/step` | 60 s step | 36 ms |
+| `POST /maneuver/schedule` | 2-burn sequence | 32 ms |
 
-| Test | Time |
-|---|---:|
-| Conjunction pipeline (100 debris) | 8.2 ms |
-| Collision avoidance end-to-end | 54.0 ms |
-| TCA golden-section convergence | 0.8 ms |
-| Full simulation integration | 1.0 ms |
-
-### API Latency (Windows, local, single-threaded)
-
-| Endpoint | Scenario | Median | p95 |
-|---|---|---:|---:|
-| `GET /snapshot` | empty | 1.5 ms | 2.4 ms |
-| `GET /snapshot` | 510 objects | 3.5 ms | 8.6 ms |
-| `GET /snapshot` | 5 050 objects | 23 ms | 30 ms |
-| `POST /telemetry` | 10 sats + 500 debris | 7.9 ms | 13 ms |
-| `POST /telemetry` | 50 sats + 5 000 debris | 49 ms | 58 ms |
-| `POST /maneuver/schedule` | 2 burns | 3.9 ms | 4.4 ms |
-| `GET /tracks` | 10 sats (J2+RK4 90 min) | 12 ms | 19 ms |
-| `GET /cdms` | — | 2.1 ms | 2.4 ms |
-| `GET /burns` | — | 2.0 ms | 2.4 ms |
-
-### Simulation Step
-
-| Step | Objects | Median | Note |
-|---|---|---:|---|
-| 60 s | 510 | 1.25 s | First run — SO-filter init |
-| 600 s | 510 | 9 ms | Subsequent runs |
-| 3 600 s | 510 | 34 ms | |
-| 60 s | 5 050 | 4.8 s | 50 sats × 5 000 debris |
-
-Server-side snapshot latency (`X-Process-Time-Ms`): **2.0 ms**
+Full benchmarks with end-to-end collision avoidance walkthrough, API request/response examples, and scaling tables: **[docs/benchmarks.md](docs/benchmarks.md)**
 
 ---
 
