@@ -1,0 +1,714 @@
+\documentclass[11pt,a4paper]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{needspace}
+
+\hypersetup{colorlinks=true, linkcolor=blue!60!black, citecolor=blue!60!black, urlcolor=blue!60!black}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Team Kriaa --- ODIN}
+\rhead{\small National Space Hackathon 2026, IIT Delhi}
+\cfoot{\thepage}
+
+\titleformat{\section}{\Large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.5em}{}
+
+\lstset{
+  basicstyle=\small\ttfamily,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!5},
+}
+
+% ── Title ─────────────────────────────────────────────────────────────────
+\title{%
+  \vspace{-1cm}
+  \textbf{ODIN: Autonomous Constellation Manager}\\[0.5em]
+  \large Technical Report\\
+  National Space Hackathon 2026, IIT Delhi
+}
+\author{%
+  \textbf{Team Kriaa}\\[0.8em]
+  \begin{tabular}{ll}
+    Hitesh Sai Bitra & \textit{Team Leader --- Physics \& Orbital Mechanics} \\
+    & \texttt{xz9coder@gmail.com} \\[0.4em]
+    Krishna Teja Mekala & \textit{Software Architecture \& Programming} \\
+    & \texttt{krishna18developer@gmail.com}
+  \end{tabular}
+}
+\date{March 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+% ══════════════════════════════════════════════════════════════════════════
+\section{Introduction}
+
+Low Earth Orbit has become critically congested. The rapid proliferation of commercial mega-constellations alongside millions of debris fragments---ranging from defunct rocket bodies to centimetre-scale shrapnel---places us within measurable proximity of the Kessler Syndrome: a self-sustaining cascade of collisions that would render entire orbital shells unusable for generations.
+
+The current paradigm is unsustainable. Ground-based radar networks issue Conjunction Data Messages (CDMs) to Flight Dynamics Officers who manually evaluate each warning and uplink thruster commands. This human-in-the-loop process cannot scale to constellations of thousands of satellites receiving hundreds of conjunction warnings per day, cannot respond to conjunctions that occur over blackout zones with no ground station coverage, and cannot globally optimize fuel consumption across an entire fleet.
+
+ODIN (Orbital Debris Interdiction and Navigation) addresses this with a fully autonomous constellation management system. The central algorithmic challenge is computational: a naive check of every satellite against every debris object produces $O(N^2)$ pair evaluations---at 50~satellites and 10{,}000~debris, this is 500{,}000~pairs per simulation tick. Each pair requires expensive RK4 propagation to locate the Time of Closest Approach. The result would be computationally intractable.
+
+ODIN's solution is a three-stage algorithmic funnel that reduces 500{,}000~pairs to approximately 50~actionable conjunctions in 36~milliseconds---embedded in a live simulation tick---without sacrificing the zero-false-negative safety guarantee.
+
+\medskip
+\noindent\textbf{Core result:} 500{,}000 pairs $\rightarrow$ 50 actionable conjunctions in 36~ms at full scale (100~satellites $\times$ 10{,}000~debris).
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\needspace{14\baselineskip}
+\section{System Architecture}
+
+ODIN uses a two-layer architecture that separates physics computation from API handling.
+
+\nopagebreak
+\begin{lstlisting}
+C++ Physics Core (libacm -- compiled C++20, pybind11 bridge)
+  State Store          (ECI vectors, mean elements, SO-filter params)
+  RK4 Propagation      (J2-perturbed, all objects, OpenMP parallel)
+  Conjunction Pipeline  (SO-filter -> KD-tree -> TCA)
+  CAM Engine           (Gonzalo STM, recovery phasing, fuel accounting)
+  LOS Checker          (ECI -> ECEF -> topocentric elevation)
+
+Python FastAPI Layer (port 8000)
+  POST /api/telemetry
+  POST /api/simulate/step
+  POST /api/maneuver/schedule
+  GET  /api/visualization/snapshot
+\end{lstlisting}
+
+\textbf{Why this split:} The C++ core runs at native speed with OpenMP parallelization across satellite and debris propagation loops. The Python layer handles JSON parsing, request validation, and async I/O without blocking the physics engine. On Docker/Linux with OpenMP enabled, the 3600-second simulation step drops from 1823~ms (single-threaded Windows) to approximately 400~ms.
+
+\textbf{Temporal reconciliation:} When telemetry arrives with a timestamp behind \texttt{sim\_time}, every state vector is forward-propagated via J2+RK4 to the current epoch before storage. This prevents stale-state conjunction false negatives---a critical correctness property.
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Orbital Propagation}
+
+\subsection{The J2 Perturbation Model}
+
+ODIN propagates all objects under the J2-perturbed equations of motion:
+\begin{equation}
+  \ddot{\vec{r}} = -\frac{\mu}{|\vec{r}|^3}\vec{r} + \vec{a}_{J_2}
+\end{equation}
+
+The J2 acceleration vector accounts for Earth's equatorial oblateness ($J_2 = 1.08263 \times 10^{-3}$, $R_E = 6378.137$~km):
+\begin{equation}
+  \vec{a}_{J_2} = \frac{3}{2}\frac{J_2\,\mu\,R_E^2}{|\vec{r}|^5}
+  \begin{pmatrix}
+    x\!\left(\dfrac{5z^2}{|\vec{r}|^2} - 1\right) \\[6pt]
+    y\!\left(\dfrac{5z^2}{|\vec{r}|^2} - 1\right) \\[6pt]
+    z\!\left(\dfrac{5z^2}{|\vec{r}|^2} - 3\right)
+  \end{pmatrix}
+\end{equation}
+
+\textbf{Why J2 is mandatory:} The equatorial bulge (21~km difference between equatorial and polar radius) causes nodal regression at approximately $7^\circ$/day at 500~km altitude and apsidal precession proportional to inclination. Omitting J2 produces trajectory errors of several kilometres per orbit---entirely incompatible with sub-100\,m conjunction detection.
+
+\needspace{6\baselineskip}
+\subsection{Runge-Kutta 4th Order Integration}
+
+All state propagation uses the standard RK4 scheme with 10-second sub-steps. This step size is chosen because J2 force variation occurs on orbital timescales (${\sim}90$~min)---10\,s steps are accurate to $<1$\,m per orbit. A 3600-second tick requires 360 sub-steps, benchmarked at 1823~ms single-threaded, ${\sim}400$~ms with OpenMP on Linux.
+
+\needspace{8\baselineskip}
+\subsection{Validation}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lll}
+\toprule
+\textbf{Test} & \textbf{Validates} & \textbf{Result} \\
+\midrule
+\texttt{rk4\_energy\_conservation} & Specific orbital energy conserved over 1 orbit & Pass (27~$\mu$s) \\
+\texttt{rk4\_orbital\_period} & Period matches Kepler's third law within 0.1\% & Pass (28~$\mu$s) \\
+\texttt{j2\_nodal\_regression} & RAAN drift matches analytical J2 precession rate & Pass (434~$\mu$s) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Three-Stage Conjunction Pipeline}
+
+\subsection{The $O(N^2)$ Problem}
+
+The naive approach propagates every satellite against every debris object. At 50~satellites and 10{,}000~debris:
+\[
+  500{,}000\ \text{pairs} \times {\sim}5{,}800\ \text{RK4 calls per TCA} = 2.9\ \text{billion RK4 evaluations per tick}
+\]
+
+This is computationally intractable. ODIN's three-stage funnel eliminates the impossible pairs at each stage before advancing to the next, more expensive computation:
+
+\begin{lstlisting}
+500,000 pairs
+  Stage 1: SO-Filter       O(N)     ~500 survivors
+  Stage 2: KD-tree + MOID  O(log N) ~50 survivors
+  Stage 3: TCA Refinement  O(k)     CDMs
+\end{lstlisting}
+
+\textbf{Benchmark:} Full pipeline on 100~satellites $\times$ 10{,}000~debris completes in 36~ms embedded in the simulation tick.
+
+\subsection{Stage 1 --- Short-Term Space Occupancy (SO) Filter}
+
+\noindent\textbf{Complexity:} $O(N)$ preprocessing + $O(1)$ per pair
+
+The classical Apogee-Perigee (AP) filter eliminates pairs whose altitude bands do not overlap. However, it requires an 11.5~km buffer to achieve zero false negatives, producing a 17.24\% false positive rate---passing far too many pairs to subsequent stages.
+
+ODIN replaces the AP-filter with the Short-Term Space Occupancy (SO) filter (Rivero et al., arXiv 2309.02379v2). The key innovation is using Cook's circle framework to analytically predict the actual radial range an orbit occupies over the 24-hour conjunction window, accounting for J2-driven eccentricity evolution.
+
+\needspace{10\baselineskip}
+\subsubsection*{Cook's Circle Framework}
+
+Under J2 perturbation, the eccentricity vector $(\xi, \eta) = (\hat{e}\cos\hat{\omega},\; \hat{e}\sin\hat{\omega})$ in the nodal frame traces a perfect circle:
+\begin{equation}
+  \xi(\tau) = e_p \cos\beta(\tau), \qquad
+  \eta(\tau) = e_p \sin\beta(\tau) + e_f
+\end{equation}
+
+Where:
+\begin{itemize}[nosep]
+  \item $e_f$ = \textbf{frozen eccentricity} --- the $J_3/J_2$ equilibrium value where apsidal precession and odd zonal harmonics cancel.
+  \item $e_p$ = \textbf{proper eccentricity} --- the radius of the circle, computed from initial orbital elements:
+\end{itemize}
+\begin{equation}
+  e_p = \sqrt{\left(\hat{e}_0\sin\hat{\omega}_0 - e_f\right)^2 + \hat{e}_0^2\cos^2\hat{\omega}_0}
+\end{equation}
+
+\begin{itemize}[nosep]
+  \item $\beta(\tau) = k\tau + \alpha$ --- the phase angle, growing linearly in time at the J2-driven precession rate:
+\end{itemize}
+\begin{equation}
+  k = \frac{3J_2}{\hat{a}^{7/2}}\left(1 - \frac{5}{4}\sin^2\hat{i}\right)
+\end{equation}
+
+\textbf{Physical significance:} $k \to 0$ at the critical inclination ($63.4^\circ$)---the basis of Molniya orbit design. For $\hat{i} > 63.4^\circ$, precession reverses. Since $\beta$ is linear in time, the eccentricity evolution over any window is analytically predictable without numerical integration.
+
+\needspace{8\baselineskip}
+\subsubsection*{The Master Radius Equation}
+
+Substituting Cook's circle into the orbital radius formula:
+\begin{equation}
+  r(\hat{\theta}, \beta) \approx \hat{a}\!\left(1 - e_p\cos(\hat{\theta}-\beta) - e_f\sin\hat{\theta}\right)
+  + \frac{J_2}{4\hat{a}}\left[(9 + \cos 2\hat{\theta})\sin^2\hat{i} - 6\right]
+\end{equation}
+
+Where $\hat{\theta}$ (argument of latitude) completes ${\sim}16$ full cycles per day in LEO, while $\beta$ sweeps only a short arc $[\beta_0, \beta_1]$ over 24~hours.
+
+\needspace{12\baselineskip}
+\subsubsection*{The Quartic Equation}
+
+The radial extrema over the 24-hour window are found by setting $\partial r / \partial \hat{\theta} = 0$. Using the Weierstrass substitution $x = \tan(\hat{\theta}^*/2)$, this reduces to a quartic polynomial:
+\begin{equation}
+  x^4 + Px^3 + Qx - 1 = 0
+\end{equation}
+
+Where:
+\begin{equation}
+  P = \frac{2\hat{a}^2\hat{e}_n\cos\hat{\omega}_n + 2J_2\sin^2\hat{i}/\hat{a}}{\hat{a}^2\hat{e}_n\sin\hat{\omega}_n}, \qquad
+  Q = \frac{2\hat{a}^2\hat{e}_n\cos\hat{\omega}_n - 2J_2\sin^2\hat{i}/\hat{a}}{\hat{a}^2\hat{e}_n\sin\hat{\omega}_n}
+\end{equation}
+
+Each root is classified via the second derivative:
+\begin{equation}
+  \frac{\partial^2 r_n}{\partial \hat{\theta}^2}
+  = \frac{\hat{a}\hat{e}_n\!\left[(1-x^2)\cos\hat{\omega}_n - 2x\sin\hat{\omega}_n\right]}{1+x^2}
+  - \frac{J_2 k}{\hat{a}} \cdot \frac{1 - 6x^2 + x^4}{(1+x^2)^2}
+\end{equation}
+
+Negative second derivative $\Rightarrow$ local maximum. The largest maximum gives $r_{\max,\text{short}}$; the smallest minimum gives $r_{\min,\text{short}}$.
+
+\needspace{6\baselineskip}
+\subsubsection*{Filter Decision}
+
+A pair is eliminated if the buffered radial intervals do not overlap:
+\begin{equation}
+  r_{\max,i} + b_i < r_{\min,j} - b_j \quad \text{or} \quad r_{\max,j} + b_j < r_{\min,i} - b_i
+\end{equation}
+
+\begin{table}[H]
+\centering
+\caption{Required safety buffers (Rivero et al., Table~4)}
+\begin{tabular}{llcc}
+\toprule
+\textbf{Eccentricity} & \textbf{Altitude} & \textbf{SO-filter buffer} & \textbf{AP-filter buffer} \\
+\midrule
+$e < 0.01$ & $h < 400$~km & 0.978~km & 11.527~km \\
+$e < 0.01$ & 400--700~km & 1.282~km & 11.285~km \\
+$e < 0.01$ & 700--1000~km & 0.707~km & 10.253~km \\
+$0.01$--$0.1$ & $h < 1000$~km & 0.901~km & 10.721~km \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\needspace{8\baselineskip}
+\subsubsection*{SO-Filter Performance (Rivero et al., Table~5)}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrl}
+\toprule
+\textbf{Filter} & \textbf{False Positives} & \textbf{\%FP} & \textbf{Buffer for zero FN} \\
+\midrule
+AP-filter & 5{,}507{,}984 & 17.24\% & 11.5~km \\
+SO-filter & 530{,}720 & 1.66\% & 2.5~km \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+$100\times$ reduction in false positives at +1.8\% compute cost. This directly reduces Stage~2 and Stage~3 workload by $10\times$.
+
+\needspace{10\baselineskip}
+\subsection{Stage 2 --- KD-Tree Geometric Screen}
+
+\noindent\textbf{Complexity:} $O(\log N)$ per satellite query
+
+Stage~2 builds a KD-tree over debris orbital sample points (36~points per orbit, equally spaced in mean anomaly). For each satellite sample point, a radius query finds all debris whose orbital paths come within a proximity threshold. This is a pure geometric check---it asks whether the two orbital curves in 3D space ever come close, completely ignoring timing.
+
+\textbf{Combined effect of Stages 1 and 2:}
+\begin{itemize}[nosep]
+  \item Stage~1 (SO-filter): 500{,}000 pairs $\rightarrow$ ${\sim}500$ survivors --- $O(N)$ per object
+  \item Stage~2 (KD-tree): ${\sim}500$ pairs $\rightarrow$ ${\sim}50$ survivors --- $O(\log N)$ per query
+  \item Together: $O(N \log N)$ total
+\end{itemize}
+
+\needspace{14\baselineskip}
+\subsection{Stage 3 --- TCA Refinement}
+
+\noindent\textbf{Complexity:} $O(k)$ on ${\sim}50$ survivors, $k \approx 26$ RK4 calls per pair
+
+\textbf{Step~1 --- Clohessy-Wiltshire analytical pre-estimate:}
+
+For near-circular LEO orbits, the CW relative motion equations provide an initial TCA estimate accurate to $\pm 60$~seconds:
+\begin{equation}
+  \delta x(t) = (4 - 3\cos nt)\,\delta x_0 + \frac{\sin nt}{n}\,\delta\dot{x}_0 + \frac{2(1-\cos nt)}{n}\,\delta\dot{y}_0
+\end{equation}
+
+Setting $\frac{d}{dt}|\delta\vec{r}|^2 = 0$ gives an approximate TCA analytically---eliminating the 2880-call brute-force coarse scan.
+
+\textbf{Step~2 --- Golden-section search refinement:}
+
+Minimizes $|\vec{r}_{\text{sat}}(t) - \vec{r}_{\text{deb}}(t)|$ over the bracket $[t_{\text{CW}} - 60\text{s},\ t_{\text{CW}} + 60\text{s}]$ using the J2+RK4 propagator. Converges to 0.1-second accuracy in approximately 20 RK4 evaluations per pair.
+
+\medskip
+\noindent\textbf{Total RK4 cost for Stage~3:} ${\sim}50$ pairs $\times$ ${\sim}26$ calls $= {\sim}1{,}300$ RK4 evaluations.\\
+\textbf{Compare to brute-force:} 500{,}000 pairs $\times$ 5{,}800 calls $= 2.9 \times 10^9$ RK4 evaluations.\\
+\textbf{Reduction factor:} $2.2 \times 10^6$.
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Collision Avoidance Maneuver}
+
+\subsection{The B-Plane Framework}
+
+At TCA, the B-plane is defined perpendicular to the relative velocity vector. It is the coordinate system in which miss distance is measured and optimized.
+
+Relative state at TCA:
+\begin{equation}
+  \Delta\vec{r} = \vec{r}_{\text{sat}} - \vec{r}_{\text{deb}}, \qquad
+  \Delta\vec{v} = \vec{v}_{\text{sat}} - \vec{v}_{\text{deb}}
+\end{equation}
+
+B-plane basis:
+\begin{equation}
+  \hat{t} = \frac{\Delta\vec{v}}{|\Delta\vec{v}|}, \qquad
+  \hat{\xi} = \frac{\Delta\vec{v} \times \hat{z}_{\text{ECI}}}{|\Delta\vec{v} \times \hat{z}_{\text{ECI}}|}, \qquad
+  \hat{\eta} = \hat{t} \times \hat{\xi}
+\end{equation}
+
+Miss vector (projection of $\Delta\vec{r}$ onto B-plane):
+\begin{equation}
+  \vec{b} = \Delta\vec{r} - (\Delta\vec{r} \cdot \hat{t})\,\hat{t}, \qquad
+  d_{\text{miss}} = |\vec{b}|
+\end{equation}
+
+CAM is required when $d_{\text{miss}} < 0.1$~km (100\,m). ODIN targets $d_{\text{miss}} = 0.15$~km (150\,m)---a 50\,m safety margin above the threshold.
+
+\needspace{10\baselineskip}
+\subsection{The Gonzalo STM Algorithm}
+
+\textbf{Core insight} (Gonzalo et al., JGCD 2021): for sufficiently small impulses, the relationship between a velocity perturbation $\Delta V$ applied at burn time $t_b$ and the resulting position change at TCA is linear. This linear map is the State Transition Matrix (STM), computed directly from the J2-perturbed RK4 propagator via finite differencing.
+
+\needspace{8\baselineskip}
+\subsubsection*{STM Computation --- 6 RK4 Propagations}
+
+For each velocity component $i \in \{x, y, z\}$:
+\begin{equation}
+  \frac{\partial \vec{r}(t_{\text{TCA}})}{\partial v_i}\bigg|_{t_b}
+  = \frac{\vec{r}_{+i}(t_{\text{TCA}}) - \vec{r}_{-i}(t_{\text{TCA}})}{2\varepsilon},
+  \qquad \varepsilon = 10^{-6}\ \text{km/s}
+\end{equation}
+
+Assembled into the $3 \times 3$ position sensitivity matrix:
+\begin{equation}
+  \Phi_{rv} = \left[\left.\frac{\partial\vec{r}}{\partial v_x}\right|\ \ \left.\frac{\partial\vec{r}}{\partial v_y}\right|\ \ \left.\frac{\partial\vec{r}}{\partial v_z}\right.\right]
+\end{equation}
+
+\textbf{Why finite differencing over CW:} The CW approximation assumes a circular reference orbit and ignores J2. Using the actual RK4 propagator gives correct sensitivity for eccentric orbits, J2-perturbed trajectories, and arbitrary burn-to-TCA intervals.
+
+\needspace{8\baselineskip}
+\subsubsection*{B-Plane Sensitivity Matrix}
+
+Project $\Phi_{rv}$ onto the B-plane to get the $2 \times 3$ sensitivity matrix:
+\begin{equation}
+  T = \begin{bmatrix} \hat{\xi}^T \Phi_{rv} \\ \hat{\eta}^T \Phi_{rv} \end{bmatrix} \in \mathbb{R}^{2\times3}
+\end{equation}
+
+Physical meaning: $T \cdot \Delta V = \Delta\vec{b}$---the B-plane displacement achieved per unit of applied impulse.
+
+\needspace{8\baselineskip}
+\subsubsection*{Minimum-Norm $\Delta V$ --- Pseudoinverse Solution}
+
+\begin{equation}
+  \min |\Delta V|^2 \quad \text{subject to} \quad T \cdot \Delta V = \Delta\vec{b}_{\text{required}}
+\end{equation}
+\begin{equation}
+  \boxed{\Delta V^* = T^T(TT^T)^{-1}\,\Delta\vec{b}}
+\end{equation}
+
+Since $T$ is $2\times3$, $TT^T$ is $2\times2$---analytically invertible. The solution is computed in microseconds.
+
+\needspace{8\baselineskip}
+\subsubsection*{Optimal Burn Epoch Selection}
+
+\begin{equation}
+  |\Delta V^*(t_b)| = \frac{|\Delta\vec{b}_{\text{required}}|}{\sigma_{\max}(T(t_b))}
+\end{equation}
+
+$\sigma_{\max}(T)$ peaks when $t_{\text{TCA}} - t_b = k \cdot T_{\text{orbit}}$ for integer~$k$. ODIN evaluates $k = 1, 2, 3$ and selects the epoch with maximum $\sigma_{\max}(T)$---the geometrically optimal timing that minimizes required fuel.
+
+\textbf{Fallback:} When STM geometry is degenerate (nearly co-linear relative motion), ODIN falls back to a pure Clohessy-Wiltshire tangential burn.
+
+\needspace{10\baselineskip}
+\subsection{Tiered Dispatch}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lllr}
+\toprule
+\textbf{Conjunctions} & \textbf{Algorithm} & \textbf{Thread} & \textbf{Runtime} \\
+\midrule
+0 & No action & --- & --- \\
+1 & Gonzalo STM & Main (blocking) & $\mu$s + 6 RK4 \\
+2--3 & Sequential Gonzalo & Main (blocking) & ms \\
+$\geq 4$ & SCP + SOCP & Background & s \\
+TCA $< 1$ orbit & Gonzalo override & Main (blocking) & $\mu$s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\needspace{12\baselineskip}
+\subsection{Validated End-to-End Result}
+
+Scenario: \texttt{SAT-CAM-01} on a crossing orbit with \texttt{DEB-THREAT-X}. Initial separation 2.064~km, converging to 84.4\,m miss distance at TCA in 419~minutes.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llr}
+\toprule
+\textbf{Step} & \textbf{Outcome} & \textbf{Time} \\
+\midrule
+Ingest (1 sat + 1 debris) & ACK, processed=2 & 3.5~ms \\
+Simulate 300\,s & CDM: miss=84.4\,m, critical & 31.8~ms \\
+Auto-evasion & EVASION\_STM + RECOVERY scheduled & within scan \\
+Simulate to TCA & \textbf{0 collisions} & --- \\
+Fuel consumed & \textbf{0.0498~kg (0.10\% of budget)} & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\needspace{10\baselineskip}
+\subsection{RTN Frame and ECI Conversion}
+
+\begin{equation}
+  \hat{R} = \frac{\vec{r}}{|\vec{r}|}, \qquad
+  \hat{N} = \frac{\vec{r}\times\vec{v}}{|\vec{r}\times\vec{v}|}, \qquad
+  \hat{T} = \hat{N} \times \hat{R}
+\end{equation}
+\begin{equation}
+  M_{\text{RTN}\to\text{ECI}} = [\hat{R}\ |\ \hat{T}\ |\ \hat{N}], \qquad
+  \Delta V_{\text{ECI}} = M_{\text{RTN}\to\text{ECI}} \cdot \Delta V_{\text{RTN}}
+\end{equation}
+
+\textbf{Why transverse burns dominate:} A prograde/retrograde burn changes semimajor axis $\rightarrow$ orbital period $\rightarrow$ satellite arrives at the conjunction point earlier or later. In $>90\%$ of LEO short-term conjunction cases, the STM optimizer converges to a nearly pure transverse burn (Pavanello et al., 2025).
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Recovery Burn and Station-Keeping}
+
+\subsection{The Drift Problem}
+
+An evasion burn changes the semimajor axis by $\Delta a$, inducing a continuous drift:
+\begin{equation}
+  \dot{\phi}_{\text{drift}} \approx -\frac{3}{2}n\frac{\Delta a}{a} \quad \text{(rad/s)}
+\end{equation}
+
+Left uncorrected, the satellite drifts indefinitely outside its 10\,km station-keeping box.
+
+\needspace{14\baselineskip}
+\subsection{Phasing Orbit Recovery}
+
+ODIN uses a two-burn phasing orbit sequence:
+
+\textbf{Burn~1} (at $t_{\text{TCA}} + 600$\,s): adjust semimajor axis to a phasing orbit whose period difference returns the satellite to its slot in $N$~orbits:
+\begin{equation}
+  \Delta T = -\frac{\phi_{\text{offset}}}{2\pi} \cdot \frac{T_{\text{nominal}}}{N}, \qquad
+  \Delta a_{\text{phase}} = \frac{2}{3}a_{\text{nominal}}\frac{\Delta T}{T_{\text{nominal}}}
+\end{equation}
+
+\textbf{Burn~2} (at $t_1 + N \cdot T_{\text{phase}}$): circularize back to nominal semimajor axis.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{cccc}
+\toprule
+$N$ & \textbf{Return time} & \textbf{Recovery $\Delta V$} & \textbf{Uptime impact} \\
+\midrule
+1 & ${\sim}94$~min & Higher & Minimal \\
+2 & ${\sim}188$~min & Lower ($2\times$) & Moderate \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+ODIN defaults to $N=1$ (uptime priority). Falls back to $N=2$ if recovery $\Delta V > 80\%$ of MAX\_DV.
+
+\needspace{8\baselineskip}
+\subsection{Nominal Slot Propagation}
+
+The nominal slot propagates as an unperturbed two-body Keplerian orbit---no J2, no drag. Drift is measured every simulation sub-step:
+\[
+  d_{\text{slot}}(t) = |\vec{r}_{\text{sat}}(t) - \vec{r}_{\text{slot}}(t)|
+\]
+
+$d_{\text{slot}} \leq 10$~km $\Rightarrow$ \texttt{NOMINAL}, uptime accrues.\quad
+$d_{\text{slot}} > 10$~km $\Rightarrow$ \texttt{MANEUVERING}, uptime paused.
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\needspace{16\baselineskip}
+\section{Ground Station LOS and Blackout Handling}
+
+\subsection{ECI $\rightarrow$ ECEF Rotation}
+
+Earth rotates at $\omega_E = 7.2921150 \times 10^{-5}$~rad/s. The Greenwich Apparent Sidereal Time at time~$t$:
+\begin{equation}
+  \theta_{\text{GAST}}(t) = \theta_0 + \omega_E(t - t_0), \qquad
+  \vec{r}_{\text{ECEF}} = R_z(\theta_{\text{GAST}}) \cdot \vec{r}_{\text{ECI}}
+\end{equation}
+
+\needspace{10\baselineskip}
+\subsection{Topocentric Elevation}
+
+Ground station position in ECEF from latitude~$\phi$, longitude~$\lambda$, altitude~$h$:
+\begin{equation}
+  \vec{r}_{\text{gs}} = \begin{pmatrix}
+    (R_\oplus + h)\cos\phi\cos\lambda \\
+    (R_\oplus + h)\cos\phi\sin\lambda \\
+    (R_\oplus + h)\sin\phi
+  \end{pmatrix}
+\end{equation}
+
+Topocentric range vector: $\vec{\rho} = \vec{r}_{\text{sat,ECEF}} - \vec{r}_{\text{gs}}$. Elevation angle:
+\begin{equation}
+  \text{elev} = \arcsin\!\left(\hat{\rho} \cdot \hat{r}_{\text{gs}}\right)
+\end{equation}
+
+LOS confirmed when $\text{elev} > \text{mask angle}$ for at least one station.
+
+\needspace{12\baselineskip}
+\subsection{Ground Station Network}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llccr}
+\toprule
+\textbf{ID} & \textbf{Name} & \textbf{Lat ($^\circ$N)} & \textbf{Lon ($^\circ$E)} & \textbf{Min Elev} \\
+\midrule
+GS-001 & ISTRAC Bengaluru & 13.033 & 77.517 & $5^\circ$ \\
+GS-002 & Svalbard & 78.230 & 15.408 & $5^\circ$ \\
+GS-003 & Goldstone & 35.427 & $-116.890$ & $10^\circ$ \\
+GS-004 & Punta Arenas & $-53.150$ & $-70.917$ & $5^\circ$ \\
+GS-005 & IIT Delhi & 28.545 & 77.193 & $15^\circ$ \\
+GS-006 & McMurdo & $-77.846$ & 166.668 & $5^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\needspace{6\baselineskip}
+\subsection{Blind Conjunction Handling}
+
+If TCA occurs over a blackout zone, ODIN scans backward from TCA to find the last LOS window:
+\[
+  t_{\text{burn}} \leq t_{\text{last\_LOS}} - 30\text{s}, \qquad
+  t_{\text{burn}} \geq t_{\text{now}} + 10\text{s}
+\]
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Propellant Budgeting and EOL Management}
+
+\subsection{Tsiolkovsky Fuel Depletion}
+
+Applied per burn:
+\begin{equation}
+  \Delta m = m_{\text{current}}\!\left(1 - e^{-|\Delta V|/(I_{sp} \cdot g_0)}\right), \qquad
+  m_{\text{after}} = m_{\text{current}} - \Delta m
+\end{equation}
+
+Constants: $I_{sp} = 300$~s,\; $g_0 = 9.80665 \times 10^{-3}$~km/s$^2$,\; $m_{\text{dry}} = 500$~kg,\; $m_{\text{fuel,init}} = 50$~kg.
+
+\needspace{8\baselineskip}
+\subsection{Available $\Delta V$ Budget}
+
+\begin{equation}
+  \Delta V_{\text{available}} = I_{sp} \cdot g_0 \cdot \ln\!\left(\frac{m_{\text{current}}}{m_{\text{dry}}}\right)
+\end{equation}
+
+Feasibility check before scheduling:
+\[
+  |\Delta V_{\text{evasion}}| + |\Delta V_{\text{rec},1}| + |\Delta V_{\text{rec},2}| \leq \Delta V_{\text{available}}
+\]
+
+\needspace{10\baselineskip}
+\subsection{EOL Trigger and Graveyard Maneuver}
+
+EOL is triggered when fuel reserves reach 5\%:
+\begin{equation}
+  \frac{m_{\text{fuel,remaining}}}{m_{\text{fuel,init}}} \leq 0.05
+\end{equation}
+
+The graveyard maneuver raises apogee by 25~km (IADC compliance):
+\begin{equation}
+  a_{\text{transfer}} = \frac{r_{\text{current}} + r_{\text{perigee}}}{2}, \qquad
+  \Delta V_{\text{deorbit}} = \sqrt{\frac{\mu}{r_{\text{current}}}} - \sqrt{\mu\!\left(\frac{2}{r_{\text{current}}} - \frac{1}{a_{\text{transfer}}}\right)}
+\end{equation}
+
+Minimum burn threshold: Burns below $10^{-5}$~km/s (1~cm/s) are suppressed---the trajectory perturbation is negligible but Tsiolkovsky fuel consumption is not.
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Evaluation Criteria Compliance}
+
+\subsection{Summary Table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{>{\raggedright}p{2.8cm}cp{5.5cm}p{4cm}}
+\toprule
+\textbf{Criterion} & \textbf{Wt} & \textbf{ODIN Implementation} & \textbf{Measured Result} \\
+\midrule
+Safety & 25\% & 3-stage $O(N\log N)$ pipeline + Gonzalo STM auto-evasion & 0 collisions in CAM test \\
+Fuel Efficiency & 20\% & Min-norm pseudoinverse, optimal burn epoch & 0.0498~kg per evasion (0.10\%) \\
+Constellation Uptime & 15\% & $N{=}1$ phasing recovery, 10\,km slot tracking & Per-satellite, per sub-step \\
+Algorithmic Speed & 15\% & $O(N\log N)$ pipeline, KD-tree collision, OpenMP & 36~ms for $100 \times 10\text{k}$ \\
+UI/UX & 15\% & Ground track, bullseye, heatmap, Gantt timeline & All 4 modules at 60\,fps \\
+Code Quality & 10\% & Structured loggers, modular C++ engine, pybind11 & 23/23 tests in 76~ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\needspace{10\baselineskip}
+\subsection{Multi-Objective Optimization Trade-offs}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lllp{4cm}}
+\toprule
+\textbf{Decision} & \textbf{Uptime-favoring} & \textbf{Fuel-favoring} & \textbf{ODIN's choice} \\
+\midrule
+Evasion algorithm & Any valid burn & Min-norm $\Delta V$ & Gonzalo STM (${\sim}95\%$ optimal) \\
+Recovery orbit & $N{=}1$ (94~min) & $N{=}2{+}$ & $N{=}1$ default \\
+Burn epoch & Earliest & $k \times T_{\text{orb}}$ & $\sigma_{\max}(T)$ selection \\
+Miss target & Large margin & Exact threshold & 150~m (50\,m margin) \\
+EOL threshold & Maneuver longer & Reserve early & 5\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\clearpage
+\section{Engine Test Suite}
+
+\textbf{23/23 tests pass in 76~ms.}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrl}
+\toprule
+\textbf{Test} & \textbf{Time} & \textbf{Validates} \\
+\midrule
+\texttt{vec3\_operations} & 0.003~ms & Vector math \\
+\texttt{j2\_accel\_direction} & 0.015~ms & J2 force direction \\
+\texttt{rk4\_energy\_conservation} & 0.027~ms & Energy conserved over 1 orbit \\
+\texttt{rk4\_orbital\_period} & 0.028~ms & Period matches Kepler \\
+\texttt{j2\_nodal\_regression} & 0.434~ms & RAAN drift vs analytical rate \\
+\texttt{eci\_to\_geo\_roundtrip} & 0.006~ms & ECI $\leftrightarrow$ lat/lon \\
+\texttt{tsiolkovsky\_fuel} & 0.003~ms & Rocket equation \\
+\texttt{apply\_burn\_velocity\_change} & 0.004~ms & Impulsive burn \\
+\texttt{rtn\_frame\_orthogonality} & 0.001~ms & RTN orthonormal \\
+\texttt{mean\_elements\_roundtrip} & 0.003~ms & State $\leftrightarrow$ elements \\
+\texttt{so\_params\_computation} & 0.004~ms & SO-filter parameters \\
+\texttt{so\_filter\_eliminates\_separated} & 0.002~ms & Rejects separated orbits \\
+\texttt{so\_filter\_passes\_close} & 0.000~ms & Passes close orbits \\
+\texttt{tca\_find\_converging} & 0.745~ms & Golden-section TCA \\
+\texttt{groundstation\_los\_overhead} & 0.001~ms & LOS confirmed \\
+\texttt{groundstation\_los\_antipode} & 0.000~ms & LOS rejected \\
+\texttt{graveyard\_burn\_feasibility} & 0.003~ms & Graveyard burn \\
+\texttt{evasion\_plan\_feasibility} & 0.005~ms & CW evasion pair \\
+\texttt{validate\_burn\_rejects\_latency} & 0.002~ms & Rejects early burn \\
+\texttt{conjunction\_pipeline\_perf} & 7.924~ms & Full 3-stage (100 debris) \\
+\texttt{sim\_state\_full\_integration} & 1.037~ms & Ingest $\to$ step $\to$ snap \\
+\texttt{collision\_avoidance\_e2e} & 55.456~ms & Full CAM pipeline \\
+\texttt{real\_catalog\_conjunction} & 9.988~ms & Real TLE catalog \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% ══════════════════════════════════════════════════════════════════════════
+\section*{References}
+
+\begin{enumerate}[nosep]
+  \item Rivero, M.\ et al., ``Short-Term Space Occupancy and Conjunction Filter,'' arXiv:2309.02379v2, 2024.
+  \item Gonzalo, J.L., Colombo, C., Di Lizia, P., ``Analytical Framework for Space Debris CAM Design,'' \textit{JGCD}, 2021. arXiv:2012.12651
+  \item Bombardelli, C., Hernando-Ayuso, J., ``Optimal Impulsive Collision Avoidance in Low Earth Orbit,'' \textit{JGCD}, Vol.~38, 2015. DOI:~10.2514/1.G000742
+  \item Pavanello, Z.\ et al., ``Collision Avoidance Maneuvers Optimization in the Presence of Multiple Encounters,'' \textit{JGCD}, 2025. arXiv:2406.03654
+  \item Hoots, F.R.\ et al., ``A Taxonomy of Confusion in Conjunction Assessment,'' \textit{Celestial Mechanics}, 33:143, 1984.
+  \item Cook, G.E., ``The Motion of Satellites About an Oblate Planet,'' \textit{Proc.\ Roy.\ Soc.}, 1966.
+  \item Vallado, D.A., \textit{Fundamentals of Astrodynamics and Applications}, 4th ed. --- Algorithm~27 (ECI$\leftrightarrow$ECEF).
+  \item Hernando-Ayuso, J., Bombardelli, C., ``Low-Thrust Collision Avoidance in Circular Orbits,'' \textit{JGCD}, Vol.~44, 2021. DOI:~10.2514/1.G005547
+\end{enumerate}
+
+\vfill
+\begin{center}
+\small\textit{Team Kriaa $\mid$ ODIN --- Orbital Debris Interdiction and Navigation $\mid$ National Space Hackathon 2026, IIT Delhi}
+\end{center}
+
+\end{document}
