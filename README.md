@@ -4,6 +4,8 @@
 
 NSH 2026 submission (IIT Delhi). Manages a LEO satellite constellation in real-time: propagates debris fields, detects conjunctions, plans fuel-optimal evasion burns, and tracks fuel through end-of-life.
 
+[**Demo Video**](https://youtu.be/CQe28aDqXH4) | [**GitHub Repo**](https://github.com/KriaaCompany/ODIN)
+
 ---
 
 ## Architecture
